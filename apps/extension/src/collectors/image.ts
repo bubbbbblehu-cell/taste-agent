@@ -8,25 +8,32 @@ export interface CompressedImage {
   blank: boolean;
 }
 
+const BLANK_SAMPLE_SIZE = 64;
+const BLANK_CHANNEL_SPREAD = 2;
+
 /**
  * Detects frames captured from an occluded/unpainted window, which come back
- * as a single flat color. Samples a 24×24 downscale and checks luminance spread.
+ * as one exact flat color. The threshold is deliberately strict: minimal sites
+ * (white page, small text) must not be mistaken for blank frames, and a coarse
+ * downscale would average their text away.
  */
 function isMostlyBlank(bitmap: ImageBitmap): boolean {
-  const size = 24;
+  const size = BLANK_SAMPLE_SIZE;
   const canvas = new OffscreenCanvas(size, size);
   const ctx = canvas.getContext('2d');
   if (!ctx) return false;
   ctx.drawImage(bitmap, 0, 0, size, size);
   const { data } = ctx.getImageData(0, 0, size, size);
-  let min = 255;
-  let max = 0;
+  const min = [255, 255, 255];
+  const max = [0, 0, 0];
   for (let i = 0; i < data.length; i += 4) {
-    const lum = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
-    if (lum < min) min = lum;
-    if (lum > max) max = lum;
+    for (let c = 0; c < 3; c++) {
+      const v = data[i + c];
+      if (v < min[c]) min[c] = v;
+      if (v > max[c]) max[c] = v;
+    }
   }
-  return max - min < 4;
+  return [0, 1, 2].every((c) => max[c] - min[c] <= BLANK_CHANNEL_SPREAD);
 }
 
 /** Compresses a captured frame to WebP with the short edge capped at 768px. Works in the service worker. */

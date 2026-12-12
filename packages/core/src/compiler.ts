@@ -1,4 +1,32 @@
-import type { PromptTarget, TasteCapsule } from './schemas.js';
+import {
+  MAX_PROMPT_VERSIONS,
+  type CompiledPromptEntry,
+  type PromptTarget,
+  type TasteCapsule,
+} from './schemas.js';
+
+/**
+ * Records a new compiled version for one target: the current version moves into
+ * history and history is trimmed so at most MAX_PROMPT_VERSIONS versions remain.
+ */
+export function appendPromptVersion(
+  previous: CompiledPromptEntry | undefined,
+  content: string,
+  options: { userEdited?: boolean; now?: string } = {}
+): CompiledPromptEntry {
+  const updatedAt = options.now ?? new Date().toISOString();
+  const userEdited = options.userEdited ?? false;
+  if (!previous) return { version: 1, content, userEdited, updatedAt, history: [] };
+
+  const { history, ...current } = previous;
+  return {
+    version: previous.version + 1,
+    content,
+    userEdited,
+    updatedAt,
+    history: [...history, current].slice(-(MAX_PROMPT_VERSIONS - 1)),
+  };
+}
 
 /**
  * Fallback deterministic Markdown renderer when a capsule has not yet been

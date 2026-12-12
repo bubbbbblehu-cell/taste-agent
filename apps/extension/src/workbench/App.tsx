@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../storage/db';
+import { kickBookmarkQueue } from '../messages';
 import { InboxView } from './InboxView';
 import { SettingsView } from './SettingsView';
 
@@ -41,6 +42,10 @@ function NavItem({
 export function App() {
   const [view, setView] = useState<View>('inbox');
   const assetCount = useLiveQuery(() => db.assets.count(), [], 0);
+
+  useEffect(() => {
+    void kickBookmarkQueue().catch(() => undefined);
+  }, []);
 
   return (
     <div className="flex min-h-screen">

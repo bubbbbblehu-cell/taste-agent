@@ -80,3 +80,16 @@ export async function isQueuePaused(): Promise<boolean> {
 export async function setQueuePaused(paused: boolean): Promise<void> {
   await db.settings.put({ key: QUEUE_PAUSED_KEY, value: paused });
 }
+
+const COLLECTOR_WINDOW_KEY = 'collectorWindowId';
+
+/** Survives service worker restarts so a stale collector window can be closed on resume. */
+export async function getCollectorWindowId(): Promise<number | undefined> {
+  const record = await db.settings.get(COLLECTOR_WINDOW_KEY);
+  return typeof record?.value === 'number' ? record.value : undefined;
+}
+
+export async function setCollectorWindowId(windowId: number | undefined): Promise<void> {
+  if (windowId === undefined) await db.settings.delete(COLLECTOR_WINDOW_KEY);
+  else await db.settings.put({ key: COLLECTOR_WINDOW_KEY, value: windowId });
+}

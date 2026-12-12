@@ -14,7 +14,28 @@ import {
 } from '@taste-agent/core';
 import { z } from 'zod';
 
-const BASE_DIR = process.env.TASTE_AGENT_DIR || path.join(os.homedir(), '.taste-agent');
+const BASE_DIR = path.resolve(process.env.TASTE_AGENT_DIR || path.join(os.homedir(), '.taste-agent'));
+
+const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+class UnsafePathError extends Error {}
+
+/**
+ * Resolves `<BASE_DIR>/<subdir>/<id>.json`, rejecting IDs that could escape
+ * BASE_DIR (e.g. "../", absolute paths, separators).
+ */
+function resolveRecordPath(subdir: 'capsules' | 'references', id: string): string {
+  if (!SAFE_ID.test(id)) throw new UnsafePathError(`Invalid id: ${JSON.stringify(id)}`);
+  const resolved = path.resolve(BASE_DIR, subdir, `${id}.json`);
+  if (!resolved.startsWith(path.join(BASE_DIR, subdir) + path.sep)) {
+    throw new UnsafePathError(`Path escapes ${BASE_DIR}`);
+  }
+  return resolved;
+}
+
+function errorResult(text: string) {
+  return { content: [{ type: 'text' as const, text }], isError: true };
+}
 
 async function readJsonFile<T>(
   filePath: string,
@@ -83,7 +104,13 @@ server.tool(
     ),
   },
   async ({ capsule_id, target }) => {
-    const capsulePath = path.join(BASE_DIR, 'capsules', `${capsule_id}.json`);
+    let capsulePath: string;
+    try {
+      capsulePath = resolveRecordPath('capsules', capsule_id);
+    } catch (err) {
+      if (err instanceof UnsafePathError) return errorResult(err.message);
+      throw err;
+    }
     const capsule = await readJsonFile(capsulePath, TasteCapsuleSchema);
     const prompt = renderCapsuleMarkdown(capsule, target);
     return {
@@ -155,7 +182,13 @@ server.tool(
     asset_id: z.string().describe('Asset ID returned by search_capsule_references'),
   },
   async ({ asset_id }) => {
-    const refPath = path.join(BASE_DIR, 'references', `${asset_id}.json`);
+    let refPath: string;
+    try {
+      refPath = resolveRecordPath('references', asset_id);
+    } catch (err) {
+      if (err instanceof UnsafePathError) return errorResult(err.message);
+      throw err;
+    }
     const asset = await readJsonFile(refPath, AssetItemSchema);
     return {
       content: [{ type: 'text', text: JSON.stringify(asset, null, 2) }],

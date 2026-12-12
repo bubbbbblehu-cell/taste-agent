@@ -41,6 +41,7 @@
   - `entrypoints/content/instagram.ts`（适配 IG Saved 收藏页图文 & Reels）
   - `entrypoints/content/x.ts`（适配 X Bookmarks 含视频/链接推文）
   - `entrypoints/content/xiaohongshu.ts`（适配小红书网页版个人收藏）
+  - Content Script 写不到插件的 IndexedDB：元信息与压缩后的媒体一律发给 Background，由 Background 去重写库（见架构文档 3.1 A）
 - [ ] 实现 Side Panel 收割控制台：设置上限（默认 30 条）、随机停顿 `1.5s–3.5s` 拟人滚动、进度条、去重计数、随时暂停/继续、验证码检测自动熔断
 - [ ] 实现快捷键/图标随手单条收录浮层：支持快速填写「喜欢什么 / 讨厌什么」并指定归入胶囊
 - [ ] 实现兜底「批量粘贴 URL 文本」正则提取入队
@@ -58,7 +59,7 @@
   - `websiteAnalyzer.ts`（结合多视口图 + 真实 CSS Token + 用户批注输出 `AestheticDNA`）
   - `videoAnalyzer.ts`（视频抽帧 Storyboard / 降级连拍画面 → 输出含运镜、节奏、调色、字幕风格的 `AestheticDNA`）
 - [ ] 实现后台解析队列（支持失败重试、单条重跑、进度显示）
-- [ ] 落地噪声折叠逻辑：`aestheticScore < 4` 自动归入「疑似噪音」Tab，不参与胶囊编译
+- [ ] 落地噪声折叠逻辑：`aestheticScore < 4` 或判定为非审美内容 → 素材 `status` 置为 `noise`，归入「疑似噪音」Tab，不参与胶囊编译
 
 ### 当日验收标准（DoD）
 - 对前两天收集的 30+ 条混合素材全部跑出严格符合 Zod Schema 的 `AestheticDNA` JSON；
@@ -74,7 +75,7 @@
   - 左栏：参考素材池（支持增删素材、看原出处与 CSS/帧序列）
   - 中栏：审美宪法（定位、正向原则 Do's、反偏好禁令 Anti-Patterns），每条支持编辑、删除与 **Pin（锁定）**
   - 右栏：多目标编译预览（切换 `ui_code` / `video_gen` / `image_gen` / `general`）
-- [ ] 编写 `packages/core/src/compiler/compilePrompt.ts`：强制输出可验证参数与高优先级 Anti-Patterns，保留已 Pin 条款，记录版本快照
+- [ ] 编写 `packages/core/src/compiler/compilePrompt.ts`：强制输出可验证参数与高优先级 Anti-Patterns，保留已 Pin 条款，用 `appendPromptVersion` 记录版本快照（每个 target 最多 10 版），并在右栏实现回滚与版本对比
 
 ### 当日验收标准（DoD）
 - 同时导入“极简产品官网”与“电影感视频”素材时，成功隔离成 2 个独立胶囊且零串味；

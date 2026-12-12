@@ -111,11 +111,19 @@ export const ConstitutionRuleSchema = z.object({
   pinned: z.boolean().default(false),
 });
 
-export const CompiledPromptEntrySchema = z.object({
+/** Versions kept per target, including the current one. */
+export const MAX_PROMPT_VERSIONS = 10;
+
+export const PromptSnapshotSchema = z.object({
   version: z.number().int().positive(),
   content: z.string(),
   userEdited: z.boolean().default(false),
   updatedAt: z.string(),
+});
+
+export const CompiledPromptEntrySchema = PromptSnapshotSchema.extend({
+  /** Previous versions, oldest first; never includes the current version. */
+  history: z.array(PromptSnapshotSchema).max(MAX_PROMPT_VERSIONS - 1).default([]),
 });
 
 export const TasteCapsuleSchema = z.object({
@@ -157,6 +165,8 @@ export type SourcePlatform = z.infer<typeof SourcePlatformSchema>;
 export type MediaType = z.infer<typeof MediaTypeSchema>;
 export type AssetStatus = z.infer<typeof AssetStatusSchema>;
 export type PromptTarget = z.infer<typeof PromptTargetSchema>;
+export type PromptSnapshot = z.infer<typeof PromptSnapshotSchema>;
+export type CompiledPromptEntry = z.infer<typeof CompiledPromptEntrySchema>;
 export type AestheticDNA = z.infer<typeof AestheticDNASchema>;
 export type RawWebTokens = z.infer<typeof RawWebTokensSchema>;
 export type AssetItem = z.infer<typeof AssetItemSchema>;

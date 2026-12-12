@@ -11,6 +11,7 @@ import {
 } from '@taste-agent/core';
 import { getModelSettings, saveModelSettings } from '../storage/db';
 import { Button } from './ui';
+import { DebugPanel } from './DebugPanel';
 
 const ROLE_COPY: Record<ModelRole, { title: string; hint: string }> = {
   parse: {
@@ -182,7 +183,7 @@ export function SettingsView() {
       <header className="mb-10">
         <h1 className="text-2xl font-semibold tracking-tight">设置</h1>
         <p className="mt-2 max-w-[560px] text-[13px] leading-6 text-muted">
-          Taste Agent 使用你自己的模型 Key（BYOK）。Key 只保存在本机浏览器的 IndexedDB 中，调用时由浏览器直接发往服务商，不经过任何第三方服务器。
+          Taste Agent 使用你自己的模型 Key（BYOK）。Key 以明文保存在本机浏览器的插件数据中，不会同步到任何云端；调用时由浏览器直接发往服务商，不经过任何第三方服务器。
         </p>
       </header>
 
@@ -193,6 +194,10 @@ export function SettingsView() {
         <Button variant="primary" onClick={save}>保存设置</Button>
         {savedAt && <span className="text-xs text-ok">已保存</span>}
         {error && <span className="text-xs text-accent">{error}</span>}
+      </div>
+
+      <div className="mt-12">
+        <DebugPanel />
       </div>
     </>
   );

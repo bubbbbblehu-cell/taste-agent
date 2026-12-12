@@ -1,10 +1,12 @@
-import { runBookmarkQueue } from '@/src/collectors/bookmarkQueue';
+import { QUEUE_ALARM, runBookmarkQueue } from '@/src/collectors/bookmarkQueue';
 import { isRuntimeMessage } from '@/src/messages';
 
-export default defineBackground(() => {
-  browser.action.onClicked.addListener(async () => {
-    const url = browser.runtime.getURL('/workbench.html');
-    const [existing] = await browser.tabs.query({ url });
+async function openWorkbench(): Promise<void> {
+  const url = browser.runtime.getURL('/workbench.html');
+  try {
+    // Match by prefix instead of a tabs.query url pattern: chrome-extension:// is not
+    // accepted as a match pattern on every Chrome version.
+    const existing = (await browser.tabs.query({})).find((tab) => tab.url?.startsWith(url));
     if (existing?.id !== undefined) {
       await browser.tabs.update(existing.id, { active: true });
       if (existing.windowId !== undefined) {
@@ -12,7 +14,21 @@ export default defineBackground(() => {
       }
       return;
     }
-    await browser.tabs.create({ url });
+  } catch (err) {
+    console.warn('[taste-agent] Could not focus an existing workbench tab', err);
+  }
+  await browser.tabs.create({ url });
+}
+
+type SidePanelApi = { setPanelBehavior(behavior: { openPanelOnActionClick: boolean }): Promise<void> };
+
+export default defineBackground(() => {
+  // The toolbar icon opens the workbench; it must never be captured by the side panel.
+  const sidePanel = (globalThis as { chrome?: { sidePanel?: SidePanelApi } }).chrome?.sidePanel;
+  void sidePanel?.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => undefined);
+
+  browser.action.onClicked.addListener(() => {
+    void openWorkbench();
   });
 
   browser.runtime.onMessage.addListener((message: unknown) => {
@@ -24,6 +40,10 @@ export default defineBackground(() => {
 
   browser.runtime.onStartup.addListener(() => {
     void runBookmarkQueue();
+  });
+
+  browser.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === QUEUE_ALARM) void runBookmarkQueue();
   });
 
   void runBookmarkQueue();

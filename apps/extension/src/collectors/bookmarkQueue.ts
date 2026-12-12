@@ -1,6 +1,13 @@
 import { AssetItemSchema, type AssetItem } from '@taste-agent/core';
-import { db, isQueuePaused, setQueuePaused, type QueueItem } from '../storage/db';
-import { compressToWebp } from './image';
+import {
+  db,
+  getCollectorWindowId,
+  isQueuePaused,
+  setCollectorWindowId,
+  setQueuePaused,
+  type QueueItem,
+} from '../storage/db';
+import { compressToWebp, type CompressedImage } from './image';
 import { extractWebTokens, scrollPageTo, type ExtractedPage } from './extractWebTokens';
 
 const LOAD_TIMEOUT_MS = 12_000;
@@ -13,7 +20,6 @@ const COLLECTOR_HEIGHT = 860;
 interface CollectorWindow {
   windowId: number;
   tabId: number;
-  focused: boolean;
 }
 
 type Outcome =
@@ -26,10 +32,21 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let running = false;
 
+export const QUEUE_ALARM = 'bookmark-queue-watchdog';
+
+async function closeStaleCollectorWindow(): Promise<void> {
+  const stale = await getCollectorWindowId();
+  if (stale === undefined) return;
+  await browser.windows.remove(stale).catch(() => undefined);
+  await setCollectorWindowId(undefined);
+}
+
 async function openCollectorWindow(): Promise<CollectorWindow> {
+  await closeStaleCollectorWindow();
+  // Opened in front on purpose: a covered window is not painted on macOS and cannot be captured.
   const win = await browser.windows.create({
     url: 'about:blank',
-    focused: false,
+    focused: true,
     type: 'normal',
     width: COLLECTOR_WIDTH,
     height: COLLECTOR_HEIGHT,
@@ -38,7 +55,8 @@ async function openCollectorWindow(): Promise<CollectorWindow> {
   if (win.id === undefined || tabId === undefined) {
     throw new Error('Failed to create collector window');
   }
-  return { windowId: win.id, tabId, focused: false };
+  await setCollectorWindowId(win.id);
+  return { windowId: win.id, tabId };
 }
 
 async function ensureCollectorAlive(collector: CollectorWindow): Promise<void> {
@@ -87,10 +105,42 @@ async function runInPage<T>(tabId: number, func: (...args: any[]) => T, args: un
   }
 }
 
-async function captureViewport(collector: CollectorWindow) {
-  const dataUrl = await browser.tabs.captureVisibleTab(collector.windowId, { format: 'jpeg', quality: 88 });
-  return compressToWebp(dataUrl);
+const MAX_CAPTURE_RETRIES = 2;
+
+type CaptureResult = { ok: true; frame: CompressedImage } | { ok: false; reason: string };
+
+async function bringCollectorToFront(collector: CollectorWindow): Promise<void> {
+  await browser.windows.update(collector.windowId, { focused: true, state: 'normal' });
 }
+
+/**
+ * macOS stops painting a fully covered window, so captureVisibleTab either returns
+ * a flat frame or throws "image readback failed". Both mean the collector window
+ * was hidden: bring it back to the front and retry.
+ */
+async function captureViewport(collector: CollectorWindow): Promise<CaptureResult> {
+  let reason = '';
+  for (let attempt = 0; attempt <= MAX_CAPTURE_RETRIES; attempt++) {
+    if (attempt > 0) {
+      await ensureCollectorAlive(collector);
+      await bringCollectorToFront(collector);
+      await sleep(SCROLL_SETTLE_MS);
+    }
+    try {
+      const dataUrl = await browser.tabs.captureVisibleTab(collector.windowId, { format: 'jpeg', quality: 88 });
+      const frame = await compressToWebp(dataUrl);
+      if (!frame.blank) return { ok: true, frame };
+      reason = '采集窗口未绘制，截图空白';
+    } catch (err) {
+      await ensureCollectorAlive(collector);
+      reason = `截图失败：${err instanceof Error ? err.message : String(err)}`;
+    }
+  }
+  return { ok: false, reason };
+}
+
+/** The first viewport could not be captured even after bringing the collector window forward. */
+class BlankCaptureError extends Error {}
 
 async function captureFrames(collector: CollectorWindow, page: ExtractedPage, assetId: string): Promise<string[]> {
   const keys: string[] = [];
@@ -103,14 +153,12 @@ async function captureFrames(collector: CollectorWindow, page: ExtractedPage, as
     await runInPage(collector.tabId, scrollPageTo, [targetY]);
     await sleep(SCROLL_SETTLE_MS);
 
-    let frame = await captureViewport(collector);
-    if (frame.blank && !collector.focused) {
-      // Occluded windows on macOS may not paint; bring the collector forward once and retry.
-      await browser.windows.update(collector.windowId, { focused: true });
-      collector.focused = true;
-      await sleep(SCROLL_SETTLE_MS);
-      frame = await captureViewport(collector);
+    const capture = await captureViewport(collector);
+    if (!capture.ok) {
+      if (i === 0) throw new BlankCaptureError(capture.reason);
+      continue;
     }
+    const { frame } = capture;
 
     const key = `${assetId}:frame:${i}`;
     await db.blobs.put({
@@ -126,6 +174,10 @@ async function captureFrames(collector: CollectorWindow, page: ExtractedPage, as
 
   await runInPage(collector.tabId, scrollPageTo, [0]).catch(() => undefined);
   return keys;
+}
+
+async function deleteFrames(assetId: string): Promise<void> {
+  await db.blobs.where('key').startsWith(`${assetId}:frame:`).delete();
 }
 
 async function collectWebsite(collector: CollectorWindow, item: QueueItem): Promise<Outcome> {
@@ -152,8 +204,17 @@ async function collectWebsite(collector: CollectorWindow, item: QueueItem): Prom
   if (!page?.ok) return { kind: 'needs_manual', reason: '无法读取页面' };
   if (page.looksLikeLogin) return { kind: 'needs_manual', reason: '需要登录后手动补录' };
 
-  const assetId = crypto.randomUUID();
-  const frameKeys = await captureFrames(collector, page, assetId);
+  // Reusing the queue item id lets a retry after an interrupted run overwrite its partial frames.
+  const assetId = item.id;
+  await deleteFrames(assetId);
+  let frameKeys: string[];
+  try {
+    frameKeys = await captureFrames(collector, page, assetId);
+  } catch (err) {
+    await deleteFrames(assetId);
+    if (err instanceof BlankCaptureError) return { kind: 'needs_manual', reason: err.message };
+    throw err;
+  }
 
   const asset = AssetItemSchema.parse({
     id: assetId,
@@ -172,8 +233,9 @@ async function collectWebsite(collector: CollectorWindow, item: QueueItem): Prom
 }
 
 async function recordNeedsManual(item: QueueItem, reason: string): Promise<string> {
+  await deleteFrames(item.id);
   const asset = AssetItemSchema.parse({
-    id: crypto.randomUUID(),
+    id: item.id,
     sourcePlatform: 'chrome_bookmark',
     mediaType: 'website',
     canonicalUrl: item.canonicalUrl,
@@ -202,6 +264,9 @@ async function nextQueued(): Promise<QueueItem | undefined> {
  * Processes queued bookmarks one at a time (concurrency = 1) inside a dedicated,
  * unfocused collector window. Safe to call repeatedly; only one loop runs.
  * Closing the collector window pauses the queue.
+ *
+ * While work remains, a periodic alarm keeps re-invoking this function so the
+ * queue resumes even if Chrome terminates the service worker mid-run.
  */
 export async function runBookmarkQueue(): Promise<void> {
   if (running) return;
@@ -210,6 +275,12 @@ export async function runBookmarkQueue(): Promise<void> {
 
   try {
     await db.queue.where('status').equals('running').modify({ status: 'queued' });
+    const hasWork = (await db.queue.where('status').equals('queued').count()) > 0;
+    if (!hasWork || (await isQueuePaused())) {
+      await closeStaleCollectorWindow();
+      return;
+    }
+    await browser.alarms.create(QUEUE_ALARM, { periodInMinutes: 1 });
 
     while (!(await isQueuePaused())) {
       const item = await nextQueued();
@@ -254,7 +325,9 @@ export async function runBookmarkQueue(): Promise<void> {
   } finally {
     if (collector) {
       await browser.windows.remove(collector.windowId).catch(() => undefined);
+      await setCollectorWindowId(undefined);
     }
+    await browser.alarms.clear(QUEUE_ALARM);
     running = false;
   }
 }

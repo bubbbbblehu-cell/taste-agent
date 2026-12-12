@@ -16,8 +16,8 @@
 
 - **Monorepo 结构**：
   - `packages/core`：严禁依赖 Chrome Extension API（`chrome.*`）或 Node 专属 API（`fs`），保持纯 TypeScript 平台无关，方便未来跨端复用。
-  - `packages/mcp-server`：仅负责只读读取 `TASTE_AGENT_DIR`（默认 `~/.taste-agent`）并通过 `@modelcontextprotocol/sdk` 以 `stdio` 暴露工具，不直接执行模型推理。
-  - `apps/extension`：Manifest V3 Chrome 扩展，使用 WXT + React + Tailwind + Dexie.js；各平台采集脚本按 `instagram.ts`、`x.ts`、`xiaohongshu.ts`、`website.ts` 解耦拆分。
+  - `packages/mcp-server`：仅负责只读读取 `TASTE_AGENT_DIR`（默认 `~/.taste-agent`）并通过 `@modelcontextprotocol/sdk` 以 `stdio` 暴露工具，不直接执行模型推理。任何由工具入参拼出的文件路径都必须校验解析结果位于 `TASTE_AGENT_DIR` 内。
+  - `apps/extension`：Manifest V3 Chrome 扩展，使用 WXT + React + Tailwind + Dexie.js；社媒采集脚本按 `entrypoints/content/instagram.ts`、`x.ts`、`xiaohongshu.ts` 解耦拆分；网站抽取器 `src/collectors/extractWebTokens.ts` 不常驻，由 Background 按需注入。Content Script 写不到插件的 IndexedDB，采集结果一律交给 Background 写库。
 - **类型安全**：所有跨模块边界与大模型 JSON 输出均使用 `packages/core` 导出的 Zod Schema 校验。
 
 ## 3. 文档导航
