@@ -134,7 +134,7 @@ export const TasteCapsuleSchema = z.object({
       pacingNotes: z.string().optional(),
     }),
   }),
-  compiledPrompts: z.record(PromptTargetSchema, CompiledPromptEntrySchema).partial(),
+  compiledPrompts: z.record(PromptTargetSchema, CompiledPromptEntrySchema),
   updatedAt: z.string(),
 });
 

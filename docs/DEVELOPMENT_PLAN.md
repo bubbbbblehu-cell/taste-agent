@@ -8,10 +8,10 @@
 ## Day 1：Monorepo 骨架、数据契约与本地存储
 
 ### 任务清单
-- [ ] 初始化 pnpm workspace：`apps/extension`（WXT + React + Tailwind + TS）、`packages/core`、`packages/mcp-server`
-- [ ] 在 `packages/core/src/schemas/` 中用 Zod 定义核心类型：`AssetItem`、`AestheticDNA`、`TasteCapsule`、`CompiledPrompt`
-- [ ] 在 `apps/extension/src/storage/` 中用 Dexie.js 建立 IndexedDB 数据表（`assets`、`capsules`、`blobs`、`settings`）
-- [ ] 实现基础设置页：支持配置 BYOK 模型 Provider、API Key（分「解析模型」与「编译模型」）以及连通性测试按钮
+- [x] 初始化 pnpm workspace：`apps/extension`（WXT + React + Tailwind + TS）、`packages/core`、`packages/mcp-server`
+- [x] 在 `packages/core/src/schemas.ts` 中用 Zod 定义核心类型：`AssetItem`、`AestheticDNA`、`TasteCapsule`、`CompiledPrompt`
+- [x] 在 `apps/extension/src/storage/` 中用 Dexie.js 建立 IndexedDB 数据表（`assets`、`capsules`、`blobs`、`settings`、`queue`）
+- [x] 实现基础设置页：支持配置 BYOK 模型 Provider、API Key（分「解析模型」与「编译模型」）以及连通性测试按钮
 
 ### 当日验收标准（DoD）
 - Chrome 开启开发者模式可正常加载插件，打开全屏工作台无报错；
@@ -23,10 +23,10 @@
 ## Day 2：通用网站采集器 + Chrome 书签批量吸收
 
 ### 任务清单
-- [ ] 编写 `entrypoints/content/website.ts`：提取当前页面真实 DOM Computed Styles（标题/正文字体、背景/文字/强调色 Hex、高频圆角、阴影、最大宽度）
-- [ ] 在 `background.ts` 中实现视口截图（首屏 + 滚动 1–2 屏）与 WebP 短边 ≤ 768px 压缩落库
-- [ ] 在工作台实现「导入 Chrome 书签」弹窗：调用 `chrome.bookmarks.getTree()` 展示文件夹勾选树
-- [ ] 实现低并发（concurrency=1）书签队列调度器：打开标签页 → 等渲染稳定 → 截屏 + 抽 CSS → 关标签页 → 失败标 `needs_manual`
+- [x] 编写 `src/collectors/extractWebTokens.ts`：提取当前页面真实 DOM Computed Styles（标题/正文字体、背景/文字/强调色 Hex、高频圆角、阴影、最大宽度）。不常驻 content script，由 `chrome.scripting.executeScript` 按需注入，只在被采集的页面里运行
+- [x] 在 `src/collectors/` 中实现视口截图（首屏 + 滚动 1–2 屏）与 WebP 短边 ≤ 768px 压缩落库
+- [x] 在工作台实现「导入 Chrome 书签」弹窗：调用 `chrome.bookmarks.getTree()` 展示文件夹勾选树
+- [x] 实现低并发（concurrency=1）书签队列调度器：在独立采集窗口中逐个打开 → 等渲染稳定 → 截屏 + 抽 CSS → 结束后关闭窗口 → 失败标 `needs_manual`
 
 ### 当日验收标准（DoD）
 - 勾选包含 15 个真实设计网站的书签文件夹，全自动跑完采集队列，不卡顿、不崩溃；

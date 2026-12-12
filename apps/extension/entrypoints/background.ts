@@ -1,3 +1,30 @@
+import { runBookmarkQueue } from '@/src/collectors/bookmarkQueue';
+import { isRuntimeMessage } from '@/src/messages';
+
 export default defineBackground(() => {
-  console.log('[Taste Agent] Background service worker initialized.');
+  browser.action.onClicked.addListener(async () => {
+    const url = browser.runtime.getURL('/workbench.html');
+    const [existing] = await browser.tabs.query({ url });
+    if (existing?.id !== undefined) {
+      await browser.tabs.update(existing.id, { active: true });
+      if (existing.windowId !== undefined) {
+        await browser.windows.update(existing.windowId, { focused: true });
+      }
+      return;
+    }
+    await browser.tabs.create({ url });
+  });
+
+  browser.runtime.onMessage.addListener((message: unknown) => {
+    if (isRuntimeMessage(message) && message.type === 'queue:kick') {
+      void runBookmarkQueue();
+    }
+    return undefined;
+  });
+
+  browser.runtime.onStartup.addListener(() => {
+    void runBookmarkQueue();
+  });
+
+  void runBookmarkQueue();
 });

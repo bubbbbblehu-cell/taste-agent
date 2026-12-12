@@ -1,3 +1,10 @@
 packages:
   - "apps/*"
   - "packages/*"
+
+onlyBuiltDependencies:
+  - esbuild
+  - "@tailwindcss/oxide"
+
+overrides:
+  "@vitejs/plugin-react": "^5.0.0"

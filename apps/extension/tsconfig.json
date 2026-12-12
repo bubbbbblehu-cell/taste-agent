@@ -1,8 +1,8 @@
 {
-  "extends": "../../tsconfig.base.json",
+  "extends": "./.wxt/tsconfig.json",
   "compilerOptions": {
     "jsx": "react-jsx",
-    "noEmit": true
-  },
-  "include": ["entrypoints", "src", "wxt.config.ts"]
+    "noEmit": true,
+    "strict": true
+  }
 }

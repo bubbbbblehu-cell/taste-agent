@@ -6,3 +6,6 @@ dist/
 .env.local
 .DS_Store
 *.log
+.tools/
+.cache/
+.pnpm-store/

@@ -16,7 +16,10 @@ import { z } from 'zod';
 
 const BASE_DIR = process.env.TASTE_AGENT_DIR || path.join(os.homedir(), '.taste-agent');
 
-async function readJsonFile<T>(filePath: string, schema: z.ZodType<T>): Promise<T> {
+async function readJsonFile<T>(
+  filePath: string,
+  schema: z.ZodType<T, z.ZodTypeDef, unknown>
+): Promise<T> {
   const raw = await fs.readFile(filePath, 'utf-8');
   return schema.parse(JSON.parse(raw));
 }
