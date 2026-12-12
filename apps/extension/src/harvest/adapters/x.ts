@@ -29,7 +29,7 @@ function externalUrlFrom(link: HTMLAnchorElement): string | null {
   } catch {
     return null;
   }
-  if (host !== 't.co' && (detectSocialPlatform(href) || host.endsWith('twimg.com'))) return null;
+  if (host !== 't.co' && (detectSocialPlatform(href) || host === 'twimg.com' || host.endsWith('.twimg.com'))) return null;
   if (host !== 't.co') return href;
 
   const shown = (link.textContent ?? '').replace(/…$/, '').trim();
@@ -53,7 +53,7 @@ export const xAdapter: PlatformAdapter = {
 
       const textEl = article.querySelector<HTMLElement>('[data-testid="tweetText"]');
       const text = cleanText(textEl?.innerText);
-      const name = cleanText(article.querySelector<HTMLElement>('[data-testid="User-Name"]')?.innerText)?.split('\n')[0];
+      const name = cleanText(article.querySelector<HTMLElement>('[data-testid="User-Name"]')?.innerText, 80)?.split('\n')[0];
 
       const photo = article.querySelector<HTMLImageElement>('[data-testid="tweetPhoto"] img');
       const video = article.querySelector<HTMLVideoElement>('[data-testid="videoPlayer"] video, [data-testid="videoComponent"] video, video');
@@ -65,7 +65,7 @@ export const xAdapter: PlatformAdapter = {
         ...(textEl?.querySelectorAll<HTMLAnchorElement>('a[href]') ?? []),
         ...article.querySelectorAll<HTMLAnchorElement>('[data-testid="card.wrapper"] a[href]'),
       ];
-      const externalUrls = [...new Set(links.map(externalUrlFrom).filter((u): u is string => !!u))];
+      const externalUrls = [...new Set(links.map(externalUrlFrom).filter((u): u is string => !!u))].slice(0, 15);
 
       const isVideo = !!(video || videoBox);
       const coverUrl = upgradeTwimg(imageSrc(photo) ?? poster ?? imageSrc(cardImg));

@@ -6,6 +6,7 @@ import { backfillBookmarkPaths } from '../collectors/bookmarkTree';
 import { CapsuleDetail } from './CapsuleDetail';
 import { CapsulesView } from './CapsulesView';
 import { InboxView } from './InboxView';
+import { useAutoLocalSync } from './LocalSyncSettings';
 import { SettingsView } from './SettingsView';
 import { ALL_SOURCES, SourceTree, type SourceFilter } from './SourceTree';
 
@@ -44,6 +45,7 @@ function NavItem({
 }
 
 export function App() {
+  useAutoLocalSync();
   const [view, setView] = useState<View>('inbox');
   const [source, setSource] = useState<SourceFilter>(ALL_SOURCES);
   const [capsuleId, setCapsuleId] = useState<string | null>(null);
@@ -89,7 +91,7 @@ export function App() {
         </nav>
 
         <p className="mt-6 shrink-0 px-2.5 text-xs leading-5 text-faint">
-          所有素材与密钥只保存在这台电脑的浏览器里。
+          素材保存在此浏览器和你授权的本地同步目录，密钥留在浏览器里。
         </p>
       </aside>
 
@@ -98,7 +100,7 @@ export function App() {
           {view === 'inbox' && <InboxView assets={assets} source={source} onOpenSettings={() => setView('settings')} />}
           {view === 'capsules' &&
             (capsuleId ? (
-              <CapsuleDetail capsuleId={capsuleId} assets={assets} onBack={() => setCapsuleId(null)} />
+              <CapsuleDetail capsuleId={capsuleId} assets={assets} onBack={() => setCapsuleId(null)} onOpenSettings={() => setView('settings')} />
             ) : (
               <CapsulesView assets={assets} onOpenCapsule={setCapsuleId} />
             ))}

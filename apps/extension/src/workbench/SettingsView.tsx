@@ -12,12 +12,13 @@ import {
 import { useLiveQuery } from 'dexie-react-hooks';
 import { AUTO_ANALYZE_KEY, db, getModelSettings, saveModelSettings, setAutoAnalyze } from '../storage/db';
 import { Button } from './ui';
+import { LocalSyncSettings } from './LocalSyncSettings';
 import { DebugPanel } from './DebugPanel';
 
 const ROLE_COPY: Record<ModelRole, { title: string; hint: string }> = {
   parse: {
     title: '解析模型',
-    hint: '逐条看网站截图与视频帧，跑量最大。建议用便宜的多模态模型，例如 Gemini Flash。',
+    hint: '逐条看网站截图与图片，跑量最大。建议用便宜的多模态模型，例如 Gemini Flash。',
   },
   compile: {
     title: '编译模型',
@@ -245,6 +246,7 @@ export function SettingsView() {
       </div>
 
       <AutoAnalyzeSection />
+      <LocalSyncSettings />
 
       <div className="mt-12">
         <DebugPanel />

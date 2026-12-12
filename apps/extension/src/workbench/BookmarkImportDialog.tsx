@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { canonicalizeUrl } from '@taste-agent/core';
 import { db, setQueuePaused } from '../storage/db';
 import { kickBookmarkQueue } from '../messages';
+import { enqueueLinks } from '../collectors/queueEntries';
 import { folderTitle, type BookmarkLink, type BookmarkNode } from '../collectors/bookmarkTree';
 import { Button, hostOf } from './ui';
 
@@ -121,19 +122,12 @@ export function BookmarkImportDialog({ onClose }: { onClose: () => void }) {
 
   const start = async () => {
     setStarting(true);
-    const now = Date.now();
-    await db.queue.bulkPut(
-      toImport.map((c, i) => ({
-        id: crypto.randomUUID(),
-        url: c.url,
-        canonicalUrl: c.canonicalUrl,
-        title: c.title,
-        sourceEntry: 'chrome_bookmark' as const,
-        sourcePath: c.path,
-        status: 'queued' as const,
-        addedAt: new Date(now + i).toISOString(),
-      }))
-    );
+    await enqueueLinks(toImport.map((candidate) => ({
+      url: candidate.url,
+      title: candidate.title,
+      sourceEntry: 'chrome_bookmark',
+      sourcePath: candidate.path,
+    })));
     await setQueuePaused(false);
     await kickBookmarkQueue();
     onClose();

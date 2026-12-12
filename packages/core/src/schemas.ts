@@ -208,9 +208,16 @@ export const TasteCapsuleSchema = z.object({
   updatedAt: z.string(),
 });
 
+export const SyncRecordIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+
+export const SyncedReferenceSchema = AssetItemSchema.extend({
+  mediaPaths: z.array(z.string().regex(/^references\/media\/[A-Za-z0-9_-]{1,128}_\d+\.webp$/)).default([]),
+});
+
 export const SyncIndexSchema = z.object({
   version: z.literal(1),
   updatedAt: z.string(),
+  referenceIds: z.array(SyncRecordIdSchema).optional(),
   capsules: z.array(
     z.object({
       id: z.string(),

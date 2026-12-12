@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   PROMPT_TARGET_LABEL,
-  PromptTargetSchema,
   type AssetItem,
   type ConstitutionRule,
   type PromptLanguage,
@@ -31,11 +30,14 @@ import {
   updateRule,
   type RuleKind,
 } from './capsuleActions';
+import { AssetDetail } from './AssetDetail';
+import { AddToCapsuleDialog } from './AddToCapsuleDialog';
+import { AnalyzeDialog } from './AnalyzeDialog';
 import { MediaSelect } from './CapsulesView';
 import { diffLines } from './diff';
 import { Button, Modal, SectionLabel, Swatch, Thumb, formatUsage, hostOf, inputClass, textareaClass } from './ui';
 
-const TARGETS = PromptTargetSchema.options;
+const TARGETS: PromptTarget[] = ['ui_code', 'image_gen', 'general', 'video_gen'];
 const DEFAULT_TARGET: Record<TasteCapsule['primaryMedia'], PromptTarget> = {
   website: 'ui_code',
   video: 'video_gen',
@@ -149,7 +151,12 @@ function AssetPicker({ capsule, assets, onClose }: { capsule: TasteCapsule; asse
   );
 }
 
-function AssetPool({ capsule, members, assets }: { capsule: TasteCapsule; members: AssetItem[]; assets: AssetItem[] }) {
+function AssetPool({ capsule, members, assets, onOpen }: {
+  capsule: TasteCapsule;
+  members: AssetItem[];
+  assets: AssetItem[];
+  onOpen: (id: string) => void;
+}) {
   const [picking, setPicking] = useState(false);
   return (
     <section>
@@ -165,17 +172,19 @@ function AssetPool({ capsule, members, assets }: { capsule: TasteCapsule; member
         <ul className="space-y-3">
           {members.map((a) => (
             <li key={a.id} className="group flex items-center gap-3">
-              <Thumb blobKey={a.localMedia.coverBlobKey} className="aspect-[16/10] w-16 shrink-0" />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-xs font-medium">{a.title}</span>
-                <span className="block truncate text-[11px] text-faint">
-                  {a.status === 'ready' ? hostOf(a.canonicalUrl) : '未解析，不参与提炼'}
+              <button type="button" className="flex min-w-0 flex-1 items-center gap-3 text-left hover:underline" onClick={() => onOpen(a.id)}>
+                <Thumb blobKey={a.localMedia.coverBlobKey} className="aspect-[16/10] w-16 shrink-0" />
+                <span className="min-w-0">
+                  <span className="block truncate text-xs font-medium">{a.title}</span>
+                  <span className="block truncate text-[11px] text-faint">
+                    {hostOf(a.sourceUrl ?? a.canonicalUrl) || '本地图片'}
+                  </span>
                 </span>
-              </span>
+              </button>
               <button
                 type="button"
                 aria-label="移出胶囊"
-                className="shrink-0 text-xs text-faint opacity-0 hover:text-ink group-hover:opacity-100"
+                className="shrink-0 text-xs text-faint opacity-0 hover:text-ink group-hover:opacity-100 focus-visible:opacity-100"
                 onClick={() => removeAssetFromCapsule(capsule.id, a.id)}
               >
                 ✕
@@ -251,7 +260,7 @@ function RuleItem({ capsuleId, kind, rule }: { capsuleId: string; kind: RuleKind
         <button
           type="button"
           aria-label="删除"
-          className="text-[11px] text-faint opacity-0 hover:text-ink group-hover:opacity-100"
+          className="text-[11px] text-faint opacity-0 hover:text-ink group-hover:opacity-100 focus-visible:opacity-100"
           onClick={() => deleteRule(capsuleId, kind, rule.id)}
         >
           ✕
@@ -584,12 +593,22 @@ function PromptPanel({ capsule }: { capsule: TasteCapsule }) {
 
 // ---------- page ----------
 
-export function CapsuleDetail({ capsuleId, assets, onBack }: { capsuleId: string; assets: AssetItem[]; onBack: () => void }) {
+export function CapsuleDetail({ capsuleId, assets, onBack, onOpenSettings }: {
+  capsuleId: string;
+  assets: AssetItem[];
+  onBack: () => void;
+  onOpenSettings: () => void;
+}) {
   const capsule = useLiveQuery(() => db.capsules.get(capsuleId), [capsuleId]);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [analyzing, setAnalyzing] = useState<AssetItem | null>(null);
+  const [adding, setAdding] = useState<AssetItem | null>(null);
   if (!capsule) return null;
   const byId = new Map(assets.map((a) => [a.id, a]));
   const members = capsule.assetIds.map((id) => byId.get(id)).filter((a): a is AssetItem => !!a);
+
+  const opened = members.find((asset) => asset.id === openId);
 
   return (
     <>
@@ -617,11 +636,16 @@ export function CapsuleDetail({ capsuleId, assets, onBack }: { capsuleId: string
       </header>
 
       <div className="grid grid-cols-[200px_minmax(0,1fr)_minmax(0,1.1fr)] gap-10">
-        <AssetPool capsule={capsule} members={members} assets={assets} />
+        <AssetPool capsule={capsule} members={members} assets={assets} onOpen={setOpenId} />
         <ConstitutionPanel capsule={capsule} members={members} />
         <PromptPanel key={capsule.id} capsule={capsule} />
       </div>
 
+      {opened && (
+        <AssetDetail asset={opened} onClose={() => setOpenId(null)} onAnalyze={setAnalyzing} onAddToCapsule={setAdding} />
+      )}
+      {analyzing && <AnalyzeDialog assets={[analyzing]} onClose={() => setAnalyzing(null)} onOpenSettings={onOpenSettings} />}
+      {adding && <AddToCapsuleDialog assets={[adding]} onClose={() => setAdding(null)} />}
       {confirmDelete && (
         <Modal
           eyebrow="删除胶囊"

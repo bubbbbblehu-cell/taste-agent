@@ -9,6 +9,8 @@ import { AnalyzeDialog } from './AnalyzeDialog';
 import { AssetCard } from './AssetCard';
 import { AssetDetail } from './AssetDetail';
 import { BookmarkImportDialog } from './BookmarkImportDialog';
+import { ImportLinksDialog } from './ImportLinksDialog';
+import { ImportImages } from './ImportImages';
 import { QueueBar } from './QueueBar';
 import { matchesSource, type SourceFilter } from './SourceTree';
 import { Button } from './ui';
@@ -38,6 +40,7 @@ export function InboxView({
   const [filter, setFilter] = useState<Filter>('all');
   const [openId, setOpenId] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  const [importType, setImportType] = useState<'links' | 'images' | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [analyzing, setAnalyzing] = useState<AssetItem[] | null>(null);
   const [adding, setAdding] = useState<AssetItem[] | null>(null);
@@ -95,7 +98,9 @@ export function InboxView({
           <h1 className="truncate text-2xl font-semibold tracking-tight">{crumbs.at(-1) ?? '素材收件箱'}</h1>
           <p className="mt-2 text-[13px] text-muted">{summary}</p>
         </div>
-        <div className="flex shrink-0 gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button onClick={() => setImportType('links')}>粘贴链接</Button>
+          <Button onClick={() => setImportType('images')}>导入图片</Button>
           <Button variant={toAnalyze.length > 0 ? 'secondary' : 'primary'} onClick={() => setImporting(true)}>
             导入 Chrome 书签
           </Button>
@@ -185,6 +190,8 @@ export function InboxView({
           onAddToCapsule={(a) => setAdding([a])}
         />
       )}
+      {importType === 'links' && <ImportLinksDialog onClose={() => setImportType(null)} />}
+      {importType === 'images' && <ImportImages onClose={() => setImportType(null)} />}
       {importing && <BookmarkImportDialog onClose={() => setImporting(false)} />}
       {analyzing && (
         <AnalyzeDialog

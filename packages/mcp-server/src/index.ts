@@ -5,18 +5,16 @@ import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
-  AssetItemSchema,
+  SyncedReferenceSchema,
+  SyncRecordIdSchema,
   PromptTargetSchema,
   SyncIndexSchema,
   TasteCapsuleSchema,
   renderCapsuleMarkdown,
-  type AssetItem,
 } from '@taste-agent/core';
 import { z } from 'zod';
 
 const BASE_DIR = path.resolve(process.env.TASTE_AGENT_DIR || path.join(os.homedir(), '.taste-agent'));
-
-const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
 class UnsafePathError extends Error {}
 
@@ -25,7 +23,7 @@ class UnsafePathError extends Error {}
  * BASE_DIR (e.g. "../", absolute paths, separators).
  */
 function resolveRecordPath(subdir: 'capsules' | 'references', id: string): string {
-  if (!SAFE_ID.test(id)) throw new UnsafePathError(`Invalid id: ${JSON.stringify(id)}`);
+  if (!SyncRecordIdSchema.safeParse(id).success) throw new UnsafePathError(`Invalid id: ${JSON.stringify(id)}`);
   const resolved = path.resolve(BASE_DIR, subdir, `${id}.json`);
   if (!resolved.startsWith(path.join(BASE_DIR, subdir) + path.sep)) {
     throw new UnsafePathError(`Path escapes ${BASE_DIR}`);
@@ -41,28 +39,45 @@ async function readJsonFile<T>(
   filePath: string,
   schema: z.ZodType<T, z.ZodTypeDef, unknown>
 ): Promise<T> {
-  const raw = await fs.readFile(filePath, 'utf-8');
+  const safePath = await resolveExistingPath(filePath);
+  const raw = await fs.readFile(safePath, 'utf-8');
   return schema.parse(JSON.parse(raw));
 }
 
-async function listReferenceFiles(): Promise<AssetItem[]> {
-  const refsDir = path.join(BASE_DIR, 'references');
+async function resolveExistingPath(filePath: string): Promise<string> {
+  const [root, resolved] = await Promise.all([fs.realpath(BASE_DIR), fs.realpath(filePath)]);
+  const relative = path.relative(root, resolved);
+  if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    throw new UnsafePathError('File resolves outside the sync directory');
+  }
+  return resolved;
+}
+
+async function listReferenceFiles() {
   try {
-    const entries = await fs.readdir(refsDir);
-    const items: AssetItem[] = [];
-    for (const file of entries) {
-      if (!file.endsWith('.json')) continue;
+    const index = await readJsonFile(path.join(BASE_DIR, 'index.json'), SyncIndexSchema).catch(() => undefined);
+    const ids = index?.referenceIds ?? (await fs.readdir(
+      await resolveExistingPath(path.join(BASE_DIR, 'references'))
+    )).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5));
+    const items = [];
+    for (const id of ids) {
       try {
-        const item = await readJsonFile(path.join(refsDir, file), AssetItemSchema);
-        items.push(item);
+        items.push(await readJsonFile(resolveRecordPath('references', id), SyncedReferenceSchema));
       } catch {
-        // Ignore malformed reference files instead of crashing search
+        // A damaged or partially synced reference should not block other results.
       }
     }
     return items;
   } catch {
     return [];
   }
+}
+
+async function localMediaPaths(paths: string[]): Promise<string[]> {
+  const resolved = await Promise.all(paths.map((item) =>
+    resolveExistingPath(path.join(BASE_DIR, item)).catch(() => undefined)
+  ));
+  return resolved.filter((item): item is string => item !== undefined);
 }
 
 const server = new McpServer({
@@ -111,17 +126,18 @@ server.tool(
       if (err instanceof UnsafePathError) return errorResult(err.message);
       throw err;
     }
-    const capsule = await readJsonFile(capsulePath, TasteCapsuleSchema);
-    const prompt = renderCapsuleMarkdown(capsule, target);
-    return {
-      content: [{ type: 'text', text: prompt }],
-    };
+    try {
+      const capsule = await readJsonFile(capsulePath, TasteCapsuleSchema);
+      return { content: [{ type: 'text', text: renderCapsuleMarkdown(capsule, target) }] };
+    } catch (error) {
+      return errorResult(error instanceof UnsafePathError ? error.message : 'Capsule unavailable. Sync the workbench and try again.');
+    }
   }
 );
 
 server.tool(
   'search_capsule_references',
-  'Search saved website and video references by keyword, mood, color, or tag.',
+  'Search saved website, image and video references by keyword, mood, color, or tag.',
   {
     query: z.string().describe('Search terms (mood, color, component, camera style, tag)'),
     capsule_id: z.string().optional().describe('Optional capsule ID to narrow the search'),
@@ -158,26 +174,28 @@ server.tool(
       .filter((entry) => entry.hits > 0 || tokens.length === 0)
       .sort((a, b) => b.hits - a.hits)
       .slice(0, limit)
-      .map(({ asset }) => ({
+      .map(async ({ asset }) => ({
         id: asset.id,
         title: asset.title,
         mediaType: asset.mediaType,
         sourcePlatform: asset.sourcePlatform,
         canonicalUrl: asset.canonicalUrl,
+        sourceUrl: asset.sourceUrl,
+        mediaPaths: await localMediaPaths(asset.mediaPaths),
         summary: asset.dna?.summary,
         tags: asset.dna?.tags ?? [],
         userNote: asset.userNote,
       }));
 
     return {
-      content: [{ type: 'text', text: JSON.stringify(scored, null, 2) }],
+      content: [{ type: 'text', text: JSON.stringify(await Promise.all(scored), null, 2) }],
     };
   }
 );
 
 server.tool(
   'get_reference_detail',
-  'Read the full AestheticDNA, real CSS tokens, and user notes of a single saved reference.',
+  'Read the full AestheticDNA, CSS tokens, notes, and local image paths of a saved reference.',
   {
     asset_id: z.string().describe('Asset ID returned by search_capsule_references'),
   },
@@ -189,10 +207,13 @@ server.tool(
       if (err instanceof UnsafePathError) return errorResult(err.message);
       throw err;
     }
-    const asset = await readJsonFile(refPath, AssetItemSchema);
-    return {
-      content: [{ type: 'text', text: JSON.stringify(asset, null, 2) }],
-    };
+    try {
+      const asset = await readJsonFile(refPath, SyncedReferenceSchema);
+      const detail = { ...asset, mediaPaths: await localMediaPaths(asset.mediaPaths) };
+      return { content: [{ type: 'text', text: JSON.stringify(detail, null, 2) }] };
+    } catch (error) {
+      return errorResult(error instanceof UnsafePathError ? error.message : 'Reference unavailable. Sync the workbench and try again.');
+    }
   }
 );
 

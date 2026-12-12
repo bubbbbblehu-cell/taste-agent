@@ -1,16 +1,26 @@
 import { parseSocialPostUrl } from '@taste-agent/core';
-import { cleanText, imageSrc, isOnScreen, isShown, titleFrom } from '../dom';
+import { cleanText, imageSrc, isOnScreen, isShown, renderedExternalUrls, titleFrom } from '../dom';
 import type { ExtractedEntry, PlatformAdapter } from '../types';
 
 export const xiaohongshuAdapter: PlatformAdapter = {
   platform: 'xiaohongshu',
 
+  isCollectionReady(doc) {
+    const selected = doc.querySelectorAll(
+      '[role="tab"][aria-selected="true"], [role="tab"][data-state="active"], .reds-tab-item.active, .tab-item.active, ' +
+      '.reds-tab-item.selected, .tabs [class*="active"], .tab-list [class*="active"]'
+    );
+    return [...selected].some((tab) => isShown(tab) && /^(?:收藏|我的收藏|收藏的笔记|Collections?|Saved)(?:\s*\d+)?$/i.test(tab.textContent?.trim() ?? ''))
+      || !![...doc.querySelectorAll('.collect-list, .collection-list, .collected-notes')].find(isShown);
+  },
+
   extract(doc) {
     const entries: ExtractedEntry[] = [];
-    for (const card of doc.querySelectorAll<HTMLElement>('section.note-item, .note-item')) {
+    for (const card of (doc.querySelector('.collect-list, .collection-list, .collected-notes') ?? doc)
+      .querySelectorAll<HTMLElement>('section.note-item, .note-item')) {
       if (!isOnScreen(card)) continue;
       const links = [...card.querySelectorAll<HTMLAnchorElement>('a[href]')];
-      const parsed = links.map((a) => ({ a, post: parseSocialPostUrl(a.href) })).filter((x) => x.post);
+      const parsed = links.map((a) => ({ a, post: parseSocialPostUrl(a.href) })).filter((item) => item.post?.platform === 'xiaohongshu');
       if (parsed.length === 0) continue;
       // The visible cover link carries xsec_token, which is required to reopen the note later.
       const preferred = parsed.find((x) => x.a.href.includes('xsec_token')) ?? parsed[0];
@@ -31,6 +41,7 @@ export const xiaohongshuAdapter: PlatformAdapter = {
           author,
           mediaType: isVideo ? 'video' : 'image',
           coverUrl: imageSrc(img),
+          externalUrls: renderedExternalUrls(title, links),
         },
         mediaElement: img ?? card,
       });

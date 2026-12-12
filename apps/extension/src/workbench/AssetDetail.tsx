@@ -21,7 +21,7 @@ const CONTRAST_LABEL = { low: '低', medium: '中', high: '高' } as const;
 const PACING_LABEL = { slow: '慢', medium: '中', fast: '快', rhythmic: '卡点' } as const;
 const ROLE_LABEL = { bg: '背景', surface: '表面', text: '文字', accent: '强调' } as const;
 
-function Frame({ blobKey, index }: { blobKey: string; index: number }) {
+function Frame({ blobKey, label }: { blobKey: string; label: string }) {
   const url = useBlobUrl(blobKey);
   return (
     <figure>
@@ -29,7 +29,7 @@ function Frame({ blobKey, index }: { blobKey: string; index: number }) {
         {url ? <img src={url} alt="" className="block w-full" /> : <div className="aspect-[16/10]" />}
       </div>
       <figcaption className="mt-1.5 font-mono text-[11px] text-faint">
-        viewport {String(index + 1).padStart(2, '0')}
+        {label}
       </figcaption>
     </figure>
   );
@@ -115,7 +115,10 @@ export function AssetDetail({
   const job = useLiveQuery(() => db.analysis.get(asset.id), [asset.id]);
   const capsules = useLiveQuery(async () => (await db.capsules.bulkGet(asset.capsuleIds)).filter((c) => !!c), [asset.capsuleIds], []);
   const tokens = asset.rawWebTokens;
-  const frames = asset.localMedia.frameBlobKeys ?? [];
+  const frames = asset.localMedia.frameBlobKeys?.length
+    ? asset.localMedia.frameBlobKeys
+    : asset.localMedia.coverBlobKey ? [asset.localMedia.coverBlobKey] : [];
+  const sourceUrl = asset.sourceUrl ?? asset.canonicalUrl;
   const dna = asset.dna;
   const meta = asset.analysis;
   const inQueue = job?.status === 'queued' || job?.status === 'running';
@@ -133,14 +136,14 @@ export function AssetDetail({
         <div className="flex items-start justify-between gap-6">
           <div className="min-w-0">
             <h2 className="text-xl font-semibold tracking-tight">{asset.title}</h2>
-            <a
-              href={asset.canonicalUrl}
+            {/^https?:\/\//i.test(sourceUrl) && <a
+              href={sourceUrl}
               target="_blank"
               rel="noreferrer"
               className="mt-1 inline-block max-w-full truncate text-[13px] text-muted underline decoration-line underline-offset-4 hover:text-ink"
             >
-              {hostOf(asset.canonicalUrl)} ↗
-            </a>
+              {hostOf(sourceUrl)} ↗
+            </a>}
             <div className="mt-1 text-xs text-faint">来源：{formatSourcePath(asset)}</div>
           </div>
           <Button variant="ghost" onClick={onClose}>关闭</Button>
@@ -261,10 +264,10 @@ export function AssetDetail({
 
         {frames.length > 0 && (
           <section className="mt-10">
-            <SectionLabel>视口截图</SectionLabel>
+            <SectionLabel>{asset.mediaType === 'image' ? '本地图片' : '视口截图'}</SectionLabel>
             <div className="space-y-6">
               {frames.map((key, i) => (
-                <Frame key={key} blobKey={key} index={i} />
+                <Frame key={key} blobKey={key} label={`${asset.mediaType === 'image' ? '图片' : '画面'} ${i + 1}`} />
               ))}
             </div>
           </section>

@@ -79,17 +79,10 @@ Taste Agent V1 采用 **Local-first（本地优先）+ 零云端数据库 + 用�
 **写库原则**：插件自己的 IndexedDB 属于扩展源（`chrome-extension://<id>`），只有扩展页面（工作台、侧边栏）和 Background 能访问。Content Script 和按需注入的脚本都运行在被采集网页的源下，它们打开的 IndexedDB 是那个网站的，写不进插件的库。因此所有采集结果一律以 runtime 消息或 `executeScript` 返回值的形式回到 Background，由 Background 校验、去重后写库。
 
 #### A. 社媒存量收藏“伴随式慢速收割”（IG / X / 小红书）
-- **触发方式**：用户手动打开收藏页 → 唤出 Side Panel → 设置单次条数上限（默认 30）→ 点击开始。Side Panel 通过消息通知当前标签页里的 Content Script 开始工作；没有用户点击，Content Script 不做任何读取。
-- **执行机制**：
-  1. Content Script 读取当前视口内已渲染条目，提取 `postId`、`canonicalUrl`、`title/caption`、`author`、`mediaType` 与媒体定位信息（图片/封面 URL、`<video>` 节点在视口中的位置）；
-  2. 每条元信息通过 `chrome.runtime.sendMessage` 发给 Background，Content Script 等 Background 确认写入后再处理下一条（天然背压，避免消息堆积）；
-  3. **媒体本地化（防 CDN 过期和防盗链裂图）**，按以下顺序择优，结果都压缩为短边 ≤ `768px` 的 WebP 后由 Background 写入 `blobs` 表：
-     - **首选**：Background 拿媒体 URL 直接 `fetch`（扩展有 host 权限，不受页面 CORS 限制，`credentials: 'omit'` 不带用户 Cookie），在 Service Worker 内用 `createImageBitmap` + `OffscreenCanvas` 压缩；
-     - **次选**：URL 不可直接下载（`blob:` 地址、需要页面登录态的签名地址）时，Content Script 把页面上已渲染的 `<img>` / `<video>` 当前帧画到 canvas，在页面内压缩成 WebP，以 data URL 字符串随消息发回（runtime 消息只能传可 JSON 序列化的数据，不能直接传 Blob；压缩后单张约 80KB 以内，体积可控）；
-     - **兜底**：canvas 被跨域污染无法导出时，Content Script 上报元素在视口中的矩形，Background 对该标签页 `captureVisibleTab` 后按矩形（乘以 `devicePixelRatio`）裁剪；
-  4. Background 以 `sourcePlatform + canonicalUrl / postId` 去重，重复条目直接回复“已收录”，不重复写入；
-  5. 拟人化慢速向下滚动（随机延迟 `1500ms–3500ms`），检测新条目加载；
-  6. 若连续 3 次无新条目或检测到登录弹窗/验证码节点，立即自动暂停并提示用户。
+1. 用户登录后打开 Instagram 已保存、X 书签，或小红书个人主页的「收藏」。点击侧边栏「开始收割」时，Background 才向当前标签页注入对应的 WXT Content Script 并建立 runtime port。上限默认 30，选项为 10 / 30 / 50 / 100，包含已检查的重复与跳过条目。
+2. Content Script 逐条读取已渲染的收藏条目，并等待 Background 确认后处理下一条。Background 核对平台与帖子 ID，按规范化帖子地址去重。可见图文按 `image` 入库。明确识别出的网站外链独立进入网站队列，记录社媒入口和作者路径。
+3. Background 优先用不带凭证的请求下载图片。也可使用页面侧从已渲染图片生成的 WebP，或在确认原标签页仍活动且视口位置未变后裁剪可见截图。图片使用 `compressToWebp`，短边 ≤ 768px，写入 `blobs`。无法本地化的条目会计入失败，侧边栏显示成功、重复、跳过、失败与本地预览。
+4. 每次滚动随机间隔 1.5–3.5 秒。暂停后须回到原收藏页才能继续。验证码、登录墙或连续 3 轮无新条目会结束本次收割。离开原标签页会暂停，关闭或导航离开会中断收割。视频条目跳过，视频抽帧属于后续工作。
 
 #### B. Chrome 书签批量网站吸收
 1. 工作台「导入 Chrome 书签」弹窗调用 `chrome.bookmarks.getTree()` 展示文件夹勾选树；用户勾选后，URL 经 `canonicalizeUrl` 规范化去重，已收录或已在队列中的条目不可再选。
@@ -113,6 +106,11 @@ Taste Agent V1 采用 **Local-first（本地优先）+ 零云端数据库 + 用�
    - 后续某一屏重拍后仍失败 → 只丢弃这一张，素材照常记为成功。
    - 回归自检：`apps/extension/scripts/e2e-bookmark-queue.mjs` 在真实 Chrome 中加载扩展、采集真实网站，开跑后把工作台切到前面，并断言采集窗口全程处于 `minimized` 状态、来源路径正确写入。
 6. 用户手动关闭采集窗口 → 当前条目退回 `queued`，队列暂停，等用户在工作台点「继续」。
+
+#### 随手收录与粘贴导入
+- 扩展图标或快捷键打开侧边栏。用户可以填正反批注、指定胶囊，再点击「收录当前标签页」。普通网页读取当前页真实 CSS Token 并保存当前视口，图片和支持的社媒图文使用本地 WebP。采集与归入胶囊由 Background 写入。
+- 收件箱「粘贴链接」从杂乱文本提取 HTTP(S) 链接，并沿用并发为 1 的网站队列。页面为图片时按 `image` 入库。需要登录的社媒原帖通过侧边栏在已登录的页面收录。
+- 收件箱「导入图片」支持拖入或选择本地图片，经 WebP 压缩并按文件内容去重后保存。
 
 #### E. 来源入口与路径
 每条素材除了内容所在平台 `sourcePlatform`，还记录它**从哪个入口进来**：
@@ -207,13 +205,14 @@ Stage 3b: 多目标 Prompt 编译（编译模型，默认英文，可切中文�
 
 由于浏览器扩展沙盒无法直接监听任意本地文件系统端口，V1 采用**最稳、零运维的本地目录文件同步模式**：
 
-1. 用户在工作台首次点击「绑定本地同步目录」，通过浏览器 **File System Access API** 选择本机 `~/.taste-agent/`（或任意自定义目录）；
-2. 每次胶囊更新或点击「同步到 MCP」时，插件自动写出以下标准文件：
-   - `index.json`（胶囊列表索引）
-   - `capsules/<capsule_id>.json`（胶囊完整结构与 4 种 target 的编译态 Prompt）
-   - `capsules/<capsule_id>.md`（人类可直接阅读/粘贴的 `TASTE.md`）
-   - `references/<asset_id>.json` 与 `references/media/<asset_id>_*.webp`
-3. `packages/mcp-server` 作为本地 `stdio` 进程由 Cursor / Claude Code 按需拉起，通过环境变量 `TASTE_AGENT_DIR`（默认 `~/.taste-agent`）只读访问该目录，实时响应 4 个 MCP Tool 调用。
+1. 用户在工作台设置选择并授权目录。默认路径是 `~/.taste-agent/`。浏览器只返回目录句柄名称，自定义目录的绝对路径由用户填入 MCP 配置。
+2. 点击「同步到本地 MCP」手动执行，或开启自动同步，在工作台打开期间同步胶囊与参考素材的变更。
+   - `index.json`：胶囊索引和已导出的参考素材 ID。
+   - `capsules/<capsule_id>.json`：胶囊、审美宪法及已有目标的编译态 Prompt 和版本。
+   - `capsules/<capsule_id>.md`：可阅读和粘贴的同胶囊 `TASTE.md`。
+   - `references/<asset_id>.json` 与 `references/media/<asset_id>_*.webp`：胶囊关联的素材详情，包含 CSS Token、批注、DNA 与相对媒体路径。
+   - 同步按文件内容增量写入，更新索引前清理本次移除的已同步记录。
+3. Cursor / Claude Code 以 stdio 启动本地 MCP Server。Server 从 `TASTE_AGENT_DIR`（默认 `~/.taste-agent`）只读访问四个工具需要的数据，参考搜索和详情返回已存在的本地缩略图路径。
 
 ---
 
@@ -227,7 +226,7 @@ taste-agent/
 │       │   ├── background.ts      # 队列调度、alarms 看门狗、消息路由
 │       │   ├── sidepanel/
 │       │   ├── workbench/         # 全屏工作台入口
-│       │   └── content/           # 社媒 Content Script（Day 3）
+│       │   └── content/           # 三个按需注入的社媒 Content Script
 │       │       ├── instagram.ts
 │       │       ├── x.ts
 │       │       └── xiaohongshu.ts
@@ -235,7 +234,8 @@ taste-agent/
 │       └── src/
 │           ├── analysis/          # 后台解析队列（jobs.ts 入队，analysisQueue.ts 执行与归档建议）
 │           ├── collectors/        # 按需注入的网站抽取器、截图压缩、书签队列、后台采集窗口
-│           ├── storage/           # Dexie IndexedDB + File System Sync
+│           ├── harvest/           # 社媒适配器、页面循环、Background port 与本地化
+│           ├── storage/           # Dexie IndexedDB + File System Access 增量同步
 │           └── workbench/         # 工作台 UI（收件箱、胶囊、设置；assetActions / capsuleActions 写库）
 ├── packages/
 │   ├── core/                      # 不依赖 chrome.* / fs 的领域层

@@ -63,7 +63,8 @@ pnpm --filter @taste-agent/extension dev
 ```
 
 ### 3. 在 Cursor / Claude Code 中挂载本地 MCP Server
-构建后可直接使用 `packages/mcp-server`：
+
+在工作台的「设置 → 本地同步与 MCP」选择并授权 `~/.taste-agent/`，或选择自定义目录，再同步包含网站或图片的胶囊。用下列命令构建 MCP Server 后，将 `packages/mcp-server/dist/index.js` 的绝对路径填入设置，即可复制 Cursor 和 Claude Code 配置。选用自定义同步目录时也填写其绝对路径。
 
 ```bash
 pnpm --filter @taste-agent/core build

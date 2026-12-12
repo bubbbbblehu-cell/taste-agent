@@ -1,4 +1,5 @@
-import { cleanText, imageSrc, isOnScreen, isShown, titleFrom } from '../dom';
+import { parseSocialPostUrl } from '@taste-agent/core';
+import { cleanText, imageSrc, isOnScreen, isShown, renderedExternalUrls, titleFrom } from '../dom';
 import type { ExtractedEntry, PlatformAdapter } from '../types';
 
 const POST_LINK = /\/(p|reels?|tv)\/([A-Za-z0-9_-]+)/;
@@ -17,7 +18,7 @@ export const instagramAdapter: PlatformAdapter = {
     const scope = doc.querySelector('main') ?? doc.body;
     for (const link of scope.querySelectorAll<HTMLAnchorElement>('a[href]')) {
       const match = link.href.match(POST_LINK);
-      if (!match || !isOnScreen(link)) continue;
+      if (!match || parseSocialPostUrl(link.href)?.platform !== 'instagram' || !isOnScreen(link)) continue;
       const img = link.querySelector('img');
       const alt = img?.getAttribute('alt') ?? '';
       const text = cleanText(alt);
@@ -29,9 +30,10 @@ export const instagramAdapter: PlatformAdapter = {
           url: link.href,
           title: titleFrom(text, `Instagram ${isVideo ? 'Reel' : '帖子'} ${match[2]}`),
           text,
-          author: authorFromAlt(alt),
+          author: cleanText(authorFromAlt(alt), 80),
           mediaType: isVideo ? 'video' : 'image',
           coverUrl: imageSrc(img),
+          externalUrls: renderedExternalUrls(text),
         },
         mediaElement: img ?? link,
       });

@@ -1,5 +1,7 @@
-import { AssetItemSchema, type AssetItem } from '@taste-agent/core';
+import { AssetItemSchema, canonicalizeUrl, detectSocialPlatform, type AssetItem } from '@taste-agent/core';
 import { db, getAutoAnalyze, isQueuePaused, setQueuePaused, type QueueItem } from '../storage/db';
+import { downloadImage, readMediaDocument } from './activeTab';
+import { mediaRecord } from './saveAsset';
 import { enqueueAnalysis } from '../analysis/jobs';
 import { runAnalysisQueue } from '../analysis/analysisQueue';
 import {
@@ -24,7 +26,8 @@ const MAX_VIEWPORTS = 3;
 
 type Outcome =
   | { kind: 'done'; asset: AssetItem }
-  | { kind: 'needs_manual'; reason: string };
+  | { kind: 'needs_manual'; reason: string }
+  | { kind: 'skipped'; reason: string };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -153,6 +156,32 @@ async function collectWebsite(collector: CollectorWindow, item: QueueItem): Prom
   if (!tab.url || !/^https?:/i.test(tab.url)) {
     return { kind: 'needs_manual', reason: load === 'timeout' ? '加载超时' : '页面加载失败' };
   }
+  if ((item.sourceEntry === 'paste' || item.sourceEntry === 'x' || item.sourceEntry === 'instagram'
+    || item.sourceEntry === 'xiaohongshu') && detectSocialPlatform(tab.url)) {
+    return { kind: 'skipped', reason: '社媒帖子请在已登录的标签页收录' };
+  }
+  const wasShortLink = new URL(item.url).hostname === 't.co' && item.sourceEntry === 'x';
+  const canonicalUrl = (wasShortLink ? canonicalizeUrl(tab.url) : null) ?? item.canonicalUrl;
+  if (item.sourceEntry === 'paste') {
+    const contentType = await runInPage(collector.tabId, readMediaDocument).catch(() => '');
+    if (contentType.startsWith('video/')) return { kind: 'skipped', reason: '本轮支持网站和静态图片' };
+    if (contentType.startsWith('image/')) {
+      const record = mediaRecord(item.id, await downloadImage(tab.url));
+      await db.blobs.put(record);
+      const asset = AssetItemSchema.parse({
+        id: item.id,
+        ...sourceFields(item),
+        mediaType: 'image',
+        canonicalUrl,
+        title: item.title,
+        capturedAt: record.createdAt,
+        localMedia: { coverBlobKey: record.key, frameBlobKeys: [record.key] },
+        status: 'pending',
+        capsuleIds: [],
+      });
+      return { kind: 'done', asset };
+    }
+  }
   await waitForContent(collector.tabId);
 
   let page: ExtractedPage;
@@ -183,7 +212,7 @@ async function collectWebsite(collector: CollectorWindow, item: QueueItem): Prom
     id: assetId,
     ...sourceFields(item),
     mediaType: 'website',
-    canonicalUrl: item.canonicalUrl,
+    canonicalUrl,
     title: page.title || item.title,
     capturedAt: new Date().toISOString(),
     localMedia: { coverBlobKey: frameKeys[0], frameBlobKeys: frameKeys },
@@ -208,14 +237,18 @@ async function recordNeedsManual(item: QueueItem, reason: string): Promise<strin
     status: 'needs_manual',
     capsuleIds: [],
   } satisfies AssetItem);
-  await db.assets.put(asset);
-  await db.queue.update(item.id, {
-    status: 'needs_manual',
-    message: reason,
-    assetId: asset.id,
-    finishedAt: new Date().toISOString(),
+  return db.transaction('rw', db.assets, db.queue, async () => {
+    const existing = await db.assets.where('canonicalUrl').equals(item.canonicalUrl).first();
+    if (!existing) await db.assets.add(asset);
+    const assetId = existing?.id ?? asset.id;
+    await db.queue.update(item.id, {
+      status: existing ? 'skipped' : 'needs_manual',
+      message: existing ? '已收录过' : reason,
+      assetId,
+      finishedAt: new Date().toISOString(),
+    });
+    return assetId;
   });
-  return asset.id;
 }
 
 async function nextQueued(): Promise<QueueItem | undefined> {
@@ -268,13 +301,24 @@ export async function runBookmarkQueue(): Promise<void> {
         collector ??= await openCollectorWindow();
         const outcome = await collectWebsite(collector, item);
         if (outcome.kind === 'done') {
-          await db.assets.put(outcome.asset);
+          const duplicate = await db.transaction('rw', db.assets, async () => {
+            const previous = await db.assets.where('canonicalUrl').equals(outcome.asset.canonicalUrl).first();
+            if (!previous) await db.assets.add(outcome.asset);
+            return previous;
+          });
+          if (duplicate) {
+            await deleteFrames(item.id);
+            await db.queue.update(item.id, { status: 'skipped', message: '已收录过', assetId: duplicate.id, finishedAt: new Date().toISOString() });
+            continue;
+          }
           await db.queue.update(item.id, {
             status: 'done',
             assetId: outcome.asset.id,
             finishedAt: new Date().toISOString(),
           });
           if (await getAutoAnalyze()) analysisQueued = (await enqueueAnalysis([outcome.asset])) > 0 || analysisQueued;
+        } else if (outcome.kind === 'skipped') {
+          await db.queue.update(item.id, { status: 'skipped', message: outcome.reason, finishedAt: new Date().toISOString() });
         } else {
           await recordNeedsManual(item, outcome.reason);
         }

@@ -1,3 +1,4 @@
+import { detectSocialPlatform, extractUrls, HttpUrlSchema } from '@taste-agent/core';
 import type { ViewportRect } from './types';
 
 const MIN_SIZE = 40;
@@ -39,4 +40,10 @@ export function titleFrom(text: string | undefined, fallback: string): string {
 export function imageSrc(img: HTMLImageElement | null | undefined): string | undefined {
   const src = img?.currentSrc || img?.src;
   return src && !src.startsWith('data:image/gif') ? src : undefined;
+}
+
+
+export function renderedExternalUrls(text?: string, links?: Iterable<HTMLAnchorElement>): string[] {
+  const urls = [...(links ? [...links].map((link) => link.href) : []), ...extractUrls(text ?? '')];
+  return [...new Set(urls.filter((url) => HttpUrlSchema.safeParse(url).success && !detectSocialPlatform(url)))].slice(0, 15);
 }

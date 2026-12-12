@@ -8,3 +8,4 @@ export * from './llm.js';
 export * from './analyzer.js';
 export * from './capsules.js';
 export * from './distill.js';
+export * from './ingestion.js';
