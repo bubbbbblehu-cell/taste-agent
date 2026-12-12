@@ -1,0 +1,11 @@
+{
+  "name": "taste-agent",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@10.0.0",
+  "scripts": {
+    "dev:ext": "pnpm --filter @taste-agent/extension dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck"
+  }
+}

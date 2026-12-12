@@ -1,0 +1,107 @@
+# Taste Agent — V1 一周研发排期与执行手册（Day 1–Day 7）
+
+> 适用模式：**Solo Builder + Coding Agent**（每日投入 4–6 小时）  
+> 核心目标：7 天内交付一个**自己天天能用、零云端数据库、打通 IG / X / 小红书 / Chrome 书签 + 审美胶囊 + 本地 MCP** 的 V1 版本。
+
+---
+
+## Day 1：Monorepo 骨架、数据契约与本地存储
+
+### 任务清单
+- [ ] 初始化 pnpm workspace：`apps/extension`（WXT + React + Tailwind + TS）、`packages/core`、`packages/mcp-server`
+- [ ] 在 `packages/core/src/schemas/` 中用 Zod 定义核心类型：`AssetItem`、`AestheticDNA`、`TasteCapsule`、`CompiledPrompt`
+- [ ] 在 `apps/extension/src/storage/` 中用 Dexie.js 建立 IndexedDB 数据表（`assets`、`capsules`、`blobs`、`settings`）
+- [ ] 实现基础设置页：支持配置 BYOK 模型 Provider、API Key（分「解析模型」与「编译模型」）以及连通性测试按钮
+
+### 当日验收标准（DoD）
+- Chrome 开启开发者模式可正常加载插件，打开全屏工作台无报错；
+- 能在设置页填好 API Key 并跑通一次连通性测试；
+- 能通过调试按钮写入并读取一条完整结构的 `AssetItem` 与 `TasteCapsule`。
+
+---
+
+## Day 2：通用网站采集器 + Chrome 书签批量吸收
+
+### 任务清单
+- [ ] 编写 `entrypoints/content/website.ts`：提取当前页面真实 DOM Computed Styles（标题/正文字体、背景/文字/强调色 Hex、高频圆角、阴影、最大宽度）
+- [ ] 在 `background.ts` 中实现视口截图（首屏 + 滚动 1–2 屏）与 WebP 短边 ≤ 768px 压缩落库
+- [ ] 在工作台实现「导入 Chrome 书签」弹窗：调用 `chrome.bookmarks.getTree()` 展示文件夹勾选树
+- [ ] 实现低并发（concurrency=1）书签队列调度器：打开标签页 → 等渲染稳定 → 截屏 + 抽 CSS → 关标签页 → 失败标 `needs_manual`
+
+### 当日验收标准（DoD）
+- 勾选包含 15 个真实设计网站的书签文件夹，全自动跑完采集队列，不卡顿、不崩溃；
+- 断网状态下打开工作台，所有 15 个网站的缩略图和真实 CSS Token 依然完整可见。
+
+---
+
+## Day 3：IG / X / 小红书伴随式慢速收割 + 随手收录
+
+### 任务清单
+- [ ] 分别实现 3 个解耦的社媒 Adapter：
+  - `entrypoints/content/instagram.ts`（适配 IG Saved 收藏页图文 & Reels）
+  - `entrypoints/content/x.ts`（适配 X Bookmarks 含视频/链接推文）
+  - `entrypoints/content/xiaohongshu.ts`（适配小红书网页版个人收藏）
+- [ ] 实现 Side Panel 收割控制台：设置上限（默认 30 条）、随机停顿 `1.5s–3.5s` 拟人滚动、进度条、去重计数、随时暂停/继续、验证码检测自动熔断
+- [ ] 实现快捷键/图标随手单条收录浮层：支持快速填写「喜欢什么 / 讨厌什么」并指定归入胶囊
+- [ ] 实现兜底「批量粘贴 URL 文本」正则提取入队
+
+### 当日验收标准（DoD）
+- 在已登录的 IG Saved、X Bookmarks、小红书收藏页分别真实收割 10–20 条网站/视频收藏，媒体本地化防裂图生效，重复点击自动去重。
+
+---
+
+## Day 4：多介质审美吸收管道（网站 + 视频 + 噪声过滤）
+
+### 任务清单
+- [ ] 在 `packages/core/src/providers/` 实现统一多模态调用封装（支持 Gemini / Anthropic / OpenAI / OpenRouter）
+- [ ] 在 `packages/core/src/analyzers/` 编写：
+  - `websiteAnalyzer.ts`（结合多视口图 + 真实 CSS Token + 用户批注输出 `AestheticDNA`）
+  - `videoAnalyzer.ts`（视频抽帧 Storyboard / 降级连拍画面 → 输出含运镜、节奏、调色、字幕风格的 `AestheticDNA`）
+- [ ] 实现后台解析队列（支持失败重试、单条重跑、进度显示）
+- [ ] 落地噪声折叠逻辑：`aestheticScore < 4` 自动归入「疑似噪音」Tab，不参与胶囊编译
+
+### 当日验收标准（DoD）
+- 对前两天收集的 30+ 条混合素材全部跑出严格符合 Zod Schema 的 `AestheticDNA` JSON；
+- 明显无效页/纯文字噪音被准确识别折叠；解析 30 条耗时可控、费用透明。
+
+---
+
+## Day 5：审美胶囊（Taste Capsules）工作台 + 多目标 Prompt 编译器
+
+### 任务清单
+- [ ] 实现 `packages/core/src/cluster/suggestCapsules.ts`：读取收件箱 `AestheticDNA` 摘要，智能推荐 2–5 个隔离的审美胶囊分组
+- [ ] 搭建全屏工作台三栏胶囊详情页：
+  - 左栏：参考素材池（支持增删素材、看原出处与 CSS/帧序列）
+  - 中栏：审美宪法（定位、正向原则 Do's、反偏好禁令 Anti-Patterns），每条支持编辑、删除与 **Pin（锁定）**
+  - 右栏：多目标编译预览（切换 `ui_code` / `video_gen` / `image_gen` / `general`）
+- [ ] 编写 `packages/core/src/compiler/compilePrompt.ts`：强制输出可验证参数与高优先级 Anti-Patterns，保留已 Pin 条款，记录版本快照
+
+### 当日验收标准（DoD）
+- 同时导入“极简产品官网”与“电影感视频”素材时，成功隔离成 2 个独立胶囊且零串味；
+- 编译出的 `ui_code` 与 `video_gen` Prompt 不含空洞形容词，具备清晰色值、字阶、节奏与禁止项。
+
+---
+
+## Day 6：本地目录同步 + 本地 MCP Server 联调
+
+### 任务清单
+- [ ] 在工作台实现 File System Access API 目录授权与增量导出至 `~/.taste-agent/`（写出 `index.json`、`capsules/*.json|md`、`references/*.json` 与媒体缩略图）
+- [ ] 完善 `packages/mcp-server`（基于 `@modelcontextprotocol/sdk`，`stdio` 传输）：
+  - `list_taste_capsules`
+  - `get_capsule_prompt`
+  - `search_capsule_references`
+  - `get_reference_detail`
+- [ ] 在工作台设置页提供「一键复制 Cursor `mcp.json` / Claude Code `claude mcp add` 配置」及一键下载 `TASTE.md` / `SKILL.md`
+
+### 当日验收标准（DoD）
+- 在 Cursor 或 Claude Code 中挂载本地 MCP Server 后，Agent 能自动列出你的审美胶囊、拉取指定胶囊的编译态 Prompt 并查出参考网站详情。
+
+---
+
+## Day 7：端到端实战调优与种子包打包
+
+### 任务清单
+- [ ] 实战 A/B 对比测试：在 Cursor 中分别以「不挂 MCP 裸写」与「挂载 Taste Agent 胶囊」完成同一落地页需求，针对出现“AI 味”的环节反推优化编译器 System Prompt
+- [ ] 用同一方法实测 2 组视频分镜/生图 Prompt 效果并微调 `video_gen` / `image_gen` 编译模板
+- [ ] 打磨工作台核心视觉细节（排版、空状态、错误提示、加载反馈）
+- [ ] 打包生产版扩展 zip（`pnpm --filter @taste-agent/extension zip`），整理极简安装说明发给首批 5–10 位种子用户测试

@@ -74,7 +74,7 @@
 
 系统由 4 个核心实体构成，结构从第一天即按正式产品设计，后续升级云同步或主动发现 Agent 时无需推倒重来：
 
-```
+```text
 [AssetItem 原始素材] (网站 / 视频 / 社媒帖)
         │  单条多模态 + 工程特征抽取
         ▼
@@ -150,7 +150,7 @@
 1. **浏览器端轻量化采样**：
    - 优先获取当前播放 `<video>` 元素或本地视频文件，利用 Canvas / WebCodecs 按策略抽取关键帧拼图（Storyboard：例如每 1.5–2 秒抽 1 帧，上限 12–16 帧）**或**导出低码率短视频片段（480p，≤ 30s 片段），直接控制 API Token 成本；
    - 若因平台 DRM/跨域限制无法直接读取视频流，则自动降级为**定时连续截取播放器视口画面（如 10 秒内每隔 1.5 秒截 1 帧）** + 抓取原帖标题、标签与评论区高赞风格关键词，确保 100% 有兜底可用方案。
-2. **多模态视频解码（推荐 Gemini 2.5 Flash 等原生视频/多图高性价比模型）**：
+2. **多模态视频解码（推荐 Gemini 3.8 Flash 等原生视频/多图高性价比模型）**：
    - 抽取：**调色与光影**（色温、对比度、颗粒/胶片感、布光倾向）、**构图与景别**（主体占比、对称/留白、视角变化）、**剪辑与节奏**（切镜速度、运镜类型如推拉摇移/固定机位、转场方式）、**平面包装**（字幕字体/位置/克制程度、封面风格）与**整体情绪关键词**。
 
 #### F7. 噪声预过滤（Noise Filtering）
@@ -201,7 +201,7 @@
 ### 5.5 本地 MCP Server 与外部 Agent 集成
 
 #### F10. 零配置导出 + 本地文件夹同步
-- 在胶囊工作台点击**「同步至本地 MCP 目录」**（或启用自动同步），将所有胶囊、编译后的 Prompt 与参考摘要写入本机固定目录（默认 `~/.taste-agent/`，浏览器插件可通过 File System Access API 授权一次目录写入，或经极简本地桥接进程自动落盘）。
+- 在胶囊工作台点击**「同步至本地 MCP 目录」**（或启用自动同步），将所有胶囊、编译后的 Prompt 与参考摘要写入本机固定目录（默认 `~/.taste-agent/`，浏览器插件可通过 File System Access API 授权一次目录写入）。
 - 同时支持一键下载单个胶囊的 `SKILL.md` / `TASTE.md` 或直接复制到剪贴板，确保零环境依赖也能立刻用起来。
 
 #### F11. 本地 MCP Server 工具集（`packages/mcp-server`）
@@ -209,20 +209,18 @@
 
 | MCP Tool 名称 | 入参 | 返回内容 | 典型使用场景 |
 | :--- | :--- | :--- | :--- |
-| **`list_taste_capsules`** | 无 | 所有审美胶囊清单（`id`, `name`, `description`, `mediaTypes`, `assetCount`, `updatedAt`） | 让 Coding Agent 先看用户有哪些审美胶囊，根据当前任务选最合适的一个 |
+| **`list_taste_capsules`** | 无 | 所有审美胶囊清单（`id`, `name`, `description`, `primaryMedia`, `assetCount`, `updatedAt`） | 让 Coding Agent 先看用户有哪些审美胶囊，根据当前任务选最合适的一个 |
 | **`get_capsule_prompt`** | `capsule_id: string`, `target: 'ui_code' \| 'video_gen' \| 'image_gen' \| 'general'` | 该胶囊针对目标场景编译好的完整 Prompt、正向原则、Anti-Patterns 禁令与核心 Token | 在写页面、写分镜、生图前，直接注入完整的审美上下文 |
 | **`search_capsule_references`** | `query: string`, `capsule_id?: string`, `limit?: number` | 按关键词/色系/氛围匹配出的 Top 3–5 条原始素材摘要、出处 URL 与本地参考图路径 | 当下游 Agent 需要具体参考某类 Hero 排版或转场风格时精准查库 |
 | **`get_reference_detail`** | `asset_id: string` | 单条参考网站/视频的完整 `AestheticDNA`、真实 CSS 样式表、关键帧路径与用户批注 | 深度拆解某一条高价值参考案例 |
 | *(V1.5 预留)* **`critique_output`** | `image_path: string`, `capsule_id: string` | 对照胶囊原则与 Anti-Patterns 的逐条验收打分与修改指令 | 下游 Agent 写完页面截图自检，自动打回重改直到去 AI 味 |
-
-- 工作台内提供**「一键复制 MCP 配置」**卡片（自动生成适配 Cursor `mcp.json` 与 Claude Code `claude mcp add` 的现成命令）。
 
 ---
 
 ## 6. 核心用户旅程（User Flows）
 
 ### 流程 1：冷启动盘活吃灰收藏（目标 ≤ 10 分钟跑出第一个可用胶囊）
-1. 安装 Chrome 插件，填入自己的模型 API Key（BYOK，推荐 Gemini 2.5 Flash 负责解析 + Claude/旗舰模型负责编译，也可单配一个 OpenRouter Key）；
+1. 安装 Chrome 插件，填入自己的模型 API Key（BYOK，推荐 **Gemini 3.8 Flash** 负责解析 + **Claude Opus 5.5 / Gemini 4 Neon** 负责编译，也可单配一个 OpenRouter Key）；
 2. 打开 Chrome 书签灵感文件夹或小红书/X/IG 收藏页，触发导入（首批建议先导入 15–30 条）；
 3. 后台队列自动完成网站 CSS/截图解析与视频抽帧解码，自动折叠低质噪音；
 4. 点击「智能归纳为审美胶囊」，确认生成 2–3 个胶囊（如 `极简产品官网`、`电影感短片`）；
@@ -238,175 +236,25 @@
 
 ## 7. 技术架构与数据契约
 
-### 7.1 极简 Monorepo 架构（零云端数据库）
-
-```text
-taste-agent/
-├── apps/
-│   └── extension/                 # Manifest V3 Chrome 插件（WXT + React + TypeScript + Tailwind）
-│       ├── entrypoints/
-│       │   ├── background.ts      # 书签队列调度、标签页静默抓取、异步模型任务队列
-│       │   ├── sidepanel/         # 随手收录浮层 + 社媒收割进度控制台
-│       │   ├── workbench/         # 全屏工作台（素材池、审美胶囊管理、Prompt 编辑器、MCP 设置）
-│       │   └── content/
-│       │       ├── website.ts     # 通用网页 DOM/CSS Design Token 抽取脚本
-│       │       ├── instagram.ts   # IG Saved 伴随式采集适配器
-│       │       ├── x.ts           # X Bookmarks 伴随式采集适配器
-│       │       └── xiaohongshu.ts # 小红书网页版收藏采集适配器
-│       └── storage/               # Dexie.js (IndexedDB) 本地持久化 + 本地目录导出桥接
-├── packages/
-│   ├── core/                      # 纯 TypeScript 核心引擎（平台无关，未来可无缝迁移至云端或桌面端）
-│   │   ├── schemas/               # Zod 数据契约（AssetItem / AestheticDNA / TasteCapsule）
-│   │   ├── analyzers/             # 网站解析 Prompt、视频解析 Prompt、噪声识别器
-│   │   ├── cluster/               # 审美胶囊自动聚类逻辑
-│   │   ├── compiler/              # 多目标 Prompt 编译器（ui_code / video_gen / image_gen / general）
-│   │   └── providers/             # 统一模型适配层（Gemini / Anthropic / OpenAI / OpenRouter）
-│   └── mcp-server/                # 极简本地 Node MCP Server（@modelcontextprotocol/sdk，stdio 模式）
-└── docs/                          # PRD、Prompt 评测样例集
-```
-
-### 7.2 核心数据结构（TypeScript / JSON Schema）
-
-#### 1) `AssetItem`（单条收藏素材）
-```ts
-export interface AssetItem {
-  id: string;                              // UUID
-  sourcePlatform: 'instagram' | 'x' | 'xiaohongshu' | 'chrome_bookmark' | 'web' | 'local';
-  mediaType: 'website' | 'video' | 'image';
-  canonicalUrl: string;                    // 去重主 URL
-  title: string;
-  author?: string;
-  capturedAt: string;                      // ISO 8601
-  localMedia: {
-    coverBlobKey?: string;                 // IndexedDB / 本地缩略图键
-    frameBlobKeys?: string[];              // 网站多视口截图或视频关键帧列表
-  };
-  rawWebTokens?: {                         // 仅 website 类型有值：真实 DOM 工程数据
-    fonts: { heading: string[]; body: string[] };
-    colors: { background: string[]; text: string[]; accent: string[] };
-    radii: string[];
-    shadows: string[];
-    maxWidth?: string;
-  };
-  userNote?: {
-    likes?: string;                        // 用户手写：喜欢什么
-    dislikes?: string;                     // 用户手写：讨厌什么
-  };
-  status: 'pending' | 'analyzing' | 'ready' | 'noise' | 'needs_manual' | 'failed';
-  dna?: AestheticDNA;
-  capsuleIds: string[];                    // 关联的审美胶囊 ID（多对多）
-}
-```
-
-#### 2) `AestheticDNA`（单条素材提炼出的结构化审美基因）
-```ts
-export interface AestheticDNA {
-  domain: 'web_ui' | 'mobile_ui' | 'video_film' | 'motion_graphic' | 'editorial_graphic' | 'photography' | 'other';
-  summary: string;                         // 一句话精准描述视觉/视听气质
-  palette: Array<{ hex: string; role: 'bg' | 'surface' | 'text' | 'accent'; weight: number }>;
-  visualTraits: {
-    density: 'airy' | 'balanced' | 'dense';
-    contrast: 'low' | 'medium' | 'high';
-    typographyMood?: string;               // 字体与排版气质
-    surfaceStyle?: string;                 // 扁平/纸感/玻璃/粗野等材质特征
-    composition?: string;                  // 网格、留白、构图规律
-  };
-  videoTraits?: {                          // 仅 video 类型有值
-    pacing: 'slow' | 'medium' | 'fast' | 'rhythmic';
-    cameraMovement: string[];              // 如：固定机位、缓慢推镜、手持微晃
-    colorGrading: string;                  // 调色倾向
-    editingStyle: string;                  // 剪辑与转场特征
-    subtitleStyle?: string;                // 字幕与包装克制程度
-  };
-  inferredAntiPatterns: string[];          // 反向推断：该美学绝对排斥的对立元素
-  tags: string[];                          // 检索标签（5-10 个）
-  aestheticScore: number;                  // 1-10，用于过滤低质噪音
-}
-```
-
-#### 3) `TasteCapsule`（审美胶囊核心实体）
-```ts
-export interface TasteCapsule {
-  id: string;                              // 如 "minimal-editorial-web"
-  name: string;                            // 如 "克制杂志感网页"
-  description: string;                     // 适用场景说明
-  primaryMedia: 'website' | 'video' | 'mixed';
-  assetIds: string[];
-  constitution: {
-    positioning: string;                   // 2-3 句核心美学定义
-    principles: Array<{
-      id: string;
-      text: string;                        // 可执行正向原则
-      pinned: boolean;                     // 用户锁定后重编译不可覆盖
-    }>;
-    antiPatterns: Array<{
-      id: string;
-      text: string;                        // 明确禁止项（去 AI 味核心）
-      pinned: boolean;
-    }>;
-    tokenSummary: {
-      palette: string[];
-      typographyNotes?: string;
-      pacingNotes?: string;
-    };
-  };
-  compiledPrompts: Record<'ui_code' | 'video_gen' | 'image_gen' | 'general', {
-    version: number;
-    content: string;                       // 最终可直接注入下游 Agent 的 Markdown Prompt
-    userEdited: boolean;
-    updatedAt: string;
-  }>;
-  updatedAt: string;
-}
-```
-
-### 7.3 本地同步目录结构（供 MCP 读取）
-```text
-~/.taste-agent/
-├── index.json                 # 所有胶囊索引（list_taste_capsules 直接读此文件）
-├── capsules/
-│   ├── <capsule_id>.json      # 胶囊完整数据与各目标编译态 Prompt
-│   └── <capsule_id>.md        # 人类可读版 TASTE.md
-└── references/
-    ├── <asset_id>.json        # 单条参考的 AestheticDNA 与真实 CSS Token
-    └── media/<asset_id>_*.webp # 本地缩略图/关键帧（供下游多模态 Agent 视觉查阅）
-```
+详细架构图与数据流见 [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)；完整 Zod Schema 已落地于 [`packages/core/src/schemas.ts`](./packages/core/src/schemas.ts)。
 
 ---
 
 ## 8. 风控、隐私与成本控制
 
-### 8.1 社媒平台风控边界（IG / X / 小红书）
-1. **绝不触碰服务端爬取与账号托管**：所有页面读取 100% 发生在用户自己打开的浏览器标签页内，绝不读取、存储或上传用户 Cookie 与账号密码。
-2. **强制拟人节流与显式触发**：收割动作必须由用户主动点击触发，不支持后台无人值守定时乱刷；默认每次上限 30 条、随机滚动间隔 1.5–3.5s，若检测到平台出现登录弹窗或验证码页面立刻自动暂停并提醒用户人工处理。
-3. **适配器解耦设计**：IG / X / 小红书的前端 DOM 结构可能会变动，将三个平台的提取规则独立拆分为轻量 Adapter 文件（`content/*.ts`），坏掉某一个不影响整体，修起来只需十几分钟。
+详细模型选型与控费细则见 [`docs/MODEL_AND_COST_GUIDE.md`](./docs/MODEL_AND_COST_GUIDE.md)。
 
-### 8.2 隐私与数据主权
-- **100% Local-first**：所有收藏记录、截图、胶囊和用户填的 API Key 仅存储在本地浏览器（IndexedDB / Chrome Storage）与用户授权的本地目录中，不经过任何开发者自建服务器。
-- **清晰的数据外发边界**：仅在用户主动触发“解析素材”或“编译胶囊”时，将压缩后的画面帧与结构化元数据直接从浏览器发往用户自己配置的模型 API 提供商（BYOK）。
-
-### 8.3 模型成本控制策略
 | 环节 | 推荐模型层级 | 压缩/省钱手段 | 预估成本 |
 | :--- | :--- | :--- | :--- |
-| **噪声预过滤 + 单条网站/视频 DNA 抽取** | 高性价比多模态模型（如 Gemini 2.5 Flash） | 截图短边缩放至 `768px` WebP；视频抽 `8–12` 帧拼图或 `480p` 短片段 | 解析 500 条收藏 ≈ **¥3–¥10** |
-| **胶囊聚类 + 多目标 Prompt 编译** | 旗舰推理模型（如 Claude 旗舰 / GPT 旗舰 / Gemini Pro） | 只喂入结构化 `AestheticDNA` JSON（文本 Token 极小），不重复传原图 | 编译 10 个胶囊 ≈ **¥2–¥5** |
+| **噪声预过滤 + 单条网站/视频 DNA 抽取** | 高性价比多模态模型（如 `Gemini 3.8 Flash`） | 截图短边缩放至 `768px` WebP；视频抽 `8–12` 帧拼图或 `480p` 短片段 | 解析 500 条收藏 ≈ **¥3–¥10** |
+| **胶囊聚类 + 多目标 Prompt 编译** | 旗舰推理模型（如 `Claude Opus 5.5` / `Gemini 4 Neon`） | 只喂入结构化 `AestheticDNA` JSON（文本 Token 极小），不重复传原图 | 编译 10 个胶囊 ≈ **¥2–¥5** |
 | **云基础设施 & 数据库** | 无（零服务端） | 本地 IndexedDB + 本地 MCP | **¥0 / 月** |
 
 ---
 
 ## 9. V1 一周研发排期与验收标准
 
-按 **Solo Builder + Coding Agent（Cursor / Claude Code）** 每日投入 4–6 小时排期：
-
-| 天数 | 核心交付任务 | 当日完成定义（DoD） |
-| :--- | :--- | :--- |
-| **Day 1** | 初始化 Monorepo（WXT 插件 + `packages/core` + `packages/mcp-server`）、写定全部 Zod 数据契约与 IndexedDB 存储层、配通 BYOK API Key 设置页 | 插件可在 Chrome 开发者模式正常加载，可手工存入并读取一条模拟 `AssetItem` |
-| **Day 2** | 完成**通用网站采集器**（多视口截图 + 真实 CSS Token 抽取）与 **Chrome 书签批量吸收队列** | 勾选一个含 15 个设计网站的书签文件夹，能全自动排队完成截图与 CSS 提取且不卡死 |
-| **Day 3** | 完成 **IG / X / 小红书** 3 个社媒伴随式慢速收割 Adapter + 随手单条采集与“一句话批注” | 能在 IG Saved、X Bookmarks、小红书收藏页真实收割 20 条网站/视频收藏并本地留图去重 |
-| **Day 4** | 完成**网站/视频多模态解析管道**（含视频抽帧/降级截图方案与噪声自动折叠） | 对前两天导入的真实素材全部成功跑出结构化 `AestheticDNA`，非审美噪音被自动筛出 |
-| **Day 5** | 完成**审美胶囊（Taste Capsules）全屏工作台**（AI 智能聚类建议、手动建胶囊与拖拽、原则与 Anti-Patterns 编辑/锁定）+ **多目标 Prompt 编译器** | 基于真实收藏生成 2–3 个场景隔离的胶囊，并成功编译出高信息密度的 `ui_code` 与 `video_gen` Prompt |
-| **Day 6** | 完成**本地目录同步**与 **`packages/mcp-server`**（4 个核心 MCP Tool）+ 工作台「一键复制 Cursor / Claude Code 配置」 | 在 Cursor / Claude Code 中真实调用 `list_taste_capsules`、`get_capsule_prompt`、`search_capsule_references` 跑通 |
-| **Day 7** | 端到端实战调优：用自己的审美胶囊真实生成 2 个网页 + 2 组视频分镜 Prompt，对比裸跑 AI 的效果，反复打磨编译器 System Prompt 与 UI 细节 | 肉眼可见去除“AI 味”；打包出可直接分享给 5–10 位种子用户测试的本地安装包 |
+完整 Day 1–Day 7 任务清单与验收标准见 [`docs/DEVELOPMENT_PLAN.md`](./docs/DEVELOPMENT_PLAN.md)。
 
 ### V1 核心验收指标（成功标准）
 1. **采集可用性**：Chrome 书签与 IG / X / 小红书任一收藏页，10 分钟内可无报错导入 ≥ 30 条存量素材，且断网后所有缩略图与关键帧仍可正常查看；
