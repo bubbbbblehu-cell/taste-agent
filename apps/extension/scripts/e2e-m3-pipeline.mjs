@@ -29,6 +29,7 @@ const kindOf = (system) =>
   : system.startsWith('你是审美策展人') ? 'group'
   : system.startsWith('你负责把新解析的素材') ? 'assign'
   : system.startsWith('你是审美总监') ? 'distill'
+  : system.startsWith('你是《审美宪法》的校对员') ? 'check'
   : 'compile';
 
 const dna = (title) => {
@@ -76,12 +77,17 @@ function reply(kind, system, text) {
       principles:
         distillCount === 1
           ? ['全页只用 1 个强调色 #E4F222，面积 ≤ 5%', 'H1 与正文字号比 ≥ 4:1', '正文 16px，行高 1.6']
-          : ['全页只用 1 个强调色 #E4F222，面积 ≤ 5%。', '内容最大宽度 1200px', '分区间距 120–160px', '按钮圆角 8px'],
+          : ['全页只用 1 个强调色 #E4F222，面积 ≤ 5%。', '内容最大宽度 1200px', '分区间距 120–160px', '按钮圆角 8px', '强调色可用 2 个'],
       antiPatterns: ['禁止紫蓝渐变', '禁止卡片投影', '禁止超过 2 个字体家族'],
       tokenSummary: { palette: ['#08090A', '#F7F8F8', '#E4F222'], typographyNotes: 'Inter 510 / 400' },
     };
   }
-  const locked = [...text.matchAll(/^- \[LOCKED\] (.*)$/gm)].map((m) => m[1]);
+  if (kind === 'check') {
+    const conflict = text.match(/^(G\d+) \[原则\] 强调色可用 2 个$/m)?.[1];
+    return { issues: conflict ? [{ rule: conflict, type: 'conflict', reason: '越出锁定的单强调色', fixed: null }] : [] };
+  }
+  const english = system.includes('Write everything in English');
+  const locked = [...text.matchAll(/^- \[LOCKED\] (.*)$/gm)].map((m, i) => (english ? `Locked rule ${i + 1}, translated` : m[1]));
   const target = system.match(/Target: (.*)/)?.[1] ?? '';
   return [
     `# Taste — ${target.slice(0, 40)}`,
@@ -405,17 +411,25 @@ try {
   const pinned = cap.constitution.principles[0];
   await click('锁定', { exact: true, within: '[data-rules="principles"] li:first-child' });
   await waitFor('rule pinned', () => document.querySelector('[data-rules="principles"] li:first-child')?.dataset.rulePinned === 'true');
-  await evaluate(pageSetValue, 'input[placeholder^="+ 添加一条原则"]', '用户手写：Logo 区高度 64px', true);
-  await waitFor('hand rule added', bodyHas, ['用户手写：Logo 区高度 64px']);
+  check('first distillation (nothing locked or hand-written) made no check call', !requests.some((r) => r.kind === 'check'));
+  await evaluate(pageSetValue, 'input[placeholder^="+ 添加一条原则"]', 'Logo 区高度 64px', true);
+  await waitFor('hand rule added', bodyHas, ['Logo 区高度 64px']);
   await click('重新提炼', { exact: true });
   await waitFor('second distillation', () => !document.body.innerText.includes('提炼中…') && document.body.innerText.includes('内容最大宽度 1200px'), [], 30_000);
   snap = await read();
   cap = snap.capsules.find((c) => c.id === product.id);
   const distillReq = requests.filter((r) => r.kind === 'distill').at(-1);
+  const checkReq = requests.filter((r) => r.kind === 'check').at(-1);
   check('pinned rule kept verbatim and first after re-distill', cap.constitution.principles[0].id === pinned.id && cap.constitution.principles[0].text === pinned.text && cap.constitution.principles[0].pinned);
+  check('hand-written rule kept verbatim right after it', cap.constitution.principles[1]?.text === 'Logo 区高度 64px' && cap.constitution.principles[1].userAuthored === true);
   check('near-duplicate of the pinned rule dropped', cap.constitution.principles.filter((r) => r.text.startsWith('全页只用 1 个强调色')).length === 1);
-  check('distill prompt carried the locked and hand-written rules', distillReq.text.includes(`[原则] ${pinned.text}`) && distillReq.text.includes('用户手写：Logo 区高度 64px'));
+  check('distill prompt carried the locked and hand-written rules', distillReq.text.includes(`[原则] ${pinned.text}`) && distillReq.text.includes('U1 [原则] Logo 区高度 64px'));
+  check(
+    'check call saw kept rules; the conflicting rule was dropped and reported',
+    !!checkReq && checkReq.text.includes('[原则·手写] Logo 区高度 64px') && !cap.constitution.principles.some((r) => r.text === '强调色可用 2 个') && (await evaluate(bodyHas, '已自动改写或删除'))
+  );
   check('distill used the compile model without images', distillReq.url.includes('mock-compile') && distillReq.images.length === 0);
+  await screenshot('m3-constitution.png');
 
   // 5. Compile, edit, roll back, compile all.
   console.log('\n— prompts');
@@ -424,7 +438,10 @@ try {
   snap = await read();
   cap = snap.capsules.find((c) => c.id === product.id);
   const v1 = cap.compiledPrompts.ui_code;
-  check('ui_code prompt v1 contains the locked rule', v1?.version === 1 && v1.content.includes(`[LOCKED] ${pinned.text}`) && v1.language === 'en');
+  check(
+    'ui_code prompt v1: translated locked rule, no leftover Chinese, one call',
+    v1?.version === 1 && v1.content.includes('[LOCKED] Locked rule 1, translated') && !/[\u4e00-\u9fff]/.test(v1.content) && v1.language === 'en' && requests.filter((r) => r.kind === 'compile').length === 1
+  );
   const compileReq = requests.filter((r) => r.kind === 'compile').at(-1);
   check('compile request: English, DESIGN_TASTE target, CSS tokens, no images', /Write everything in English/.test(compileReq.system) && /DESIGN_TASTE\.md/.test(compileReq.system) && compileReq.text.includes('Observed CSS tokens') && compileReq.images.length === 0);
 
@@ -450,7 +467,7 @@ try {
     60_000
   );
   cap = capsuleIn(snap, product.id);
-  check('compile all produced all 4 targets with locked rules', ['ui_code', 'video_gen', 'image_gen', 'general'].every((t) => cap.compiledPrompts[t]?.content.includes(`[LOCKED] ${pinned.text}`)));
+  check('compile all produced all 4 targets with locked rules', ['ui_code', 'video_gen', 'image_gen', 'general'].every((t) => cap.compiledPrompts[t]?.content.includes('[LOCKED] Locked rule 1, translated')));
   await waitFor('compile finished', () => !document.body.innerText.includes('编译中'), [], 10_000);
   await screenshot('m3-capsule.png');
 

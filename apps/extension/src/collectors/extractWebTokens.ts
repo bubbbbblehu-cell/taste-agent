@@ -167,6 +167,41 @@ export function extractWebTokens(): ExtractedPage {
   };
 }
 
+export interface PageContentState {
+  /** Visible text characters, whitespace excluded. */
+  textLength: number;
+  /** Loaded images, videos, canvases or large SVGs inside the first viewport. */
+  mediaCount: number;
+  /** A visible spinner, progress bar or aria-busy region. */
+  busy: boolean;
+  /** Changes while the page is still rendering. */
+  signature: string;
+}
+
+/** Injected helper: a cheap snapshot used to wait until a client-rendered page shows real content. */
+export function readPageContentState(): PageContentState {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const visible = (el: Element, minW: number, minH: number) => {
+    const r = el.getBoundingClientRect();
+    return r.width >= minW && r.height >= minH && r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw;
+  };
+  let mediaCount = 0;
+  for (const el of Array.from(document.querySelectorAll('img, video, canvas, svg')).slice(0, 400)) {
+    if (el instanceof HTMLImageElement && !(el.complete && el.naturalWidth > 0)) continue;
+    const isSvg = el.tagName.toLowerCase() === 'svg';
+    if (visible(el, isSvg ? 160 : 120, isSvg ? 160 : 80)) mediaCount++;
+  }
+  const busy = Array.from(
+    document.querySelectorAll('[aria-busy="true"], [role="progressbar"], [class*="spinner" i], [class*="loader" i]')
+  )
+    .slice(0, 50)
+    .some((el) => visible(el, 4, 4));
+  const text = (document.body?.innerText ?? '').replace(/\s+/g, '');
+  const elements = document.getElementsByTagName('*').length;
+  return { textLength: text.length, mediaCount, busy, signature: `${elements}:${text.length}:${mediaCount}` };
+}
+
 /** Injected helper: scroll to an absolute offset and report where the page actually landed. */
 export function scrollPageTo(y: number): number {
   window.scrollTo({ top: y, behavior: 'instant' as ScrollBehavior });

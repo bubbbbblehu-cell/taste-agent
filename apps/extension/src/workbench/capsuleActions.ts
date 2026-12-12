@@ -8,6 +8,7 @@ import {
   type AssetItem,
   type CapsuleProposal,
   type ConstitutionRule,
+  type DistillResult,
   type PromptLanguage,
   type PromptTarget,
   type TasteCapsule,
@@ -149,27 +150,31 @@ export async function proposeCapsules(): Promise<{ proposals: CapsuleProposal[];
   return suggestCapsules(config, assets, existing);
 }
 
-export async function distillCapsule(capsuleId: string): Promise<TokenUsage> {
+export async function distillCapsule(
+  capsuleId: string
+): Promise<Pick<DistillResult, 'usage' | 'adjustedRules' | 'revisedUserRules' | 'warnings'>> {
   const config = await compileConfig();
   const capsule = await db.capsules.get(capsuleId);
   if (!capsule) throw new Error('胶囊不存在');
   const members = await membersOf(capsule);
-  const { constitution, usage } = await distillConstitution(config, capsule, members);
+  const { constitution, ...result } = await distillConstitution(config, capsule, members);
   const latest = (await db.capsules.get(capsuleId)) ?? capsule;
-  // Rules pinned while the request was in flight must survive too.
-  const pinnedLate = (kind: RuleKind) =>
-    latest.constitution[kind].filter((r) => r.pinned && !constitution[kind].some((x) => x.id === r.id));
+  // Rules pinned or written while the request was in flight must survive too.
+  const keptLate = (kind: RuleKind) =>
+    latest.constitution[kind].filter(
+      (r) => (r.pinned || r.userAuthored) && !constitution[kind].some((x) => x.id === r.id)
+    );
   await db.capsules.update(capsuleId, {
     constitution: {
       ...constitution,
-      principles: [...pinnedLate('principles'), ...constitution.principles],
-      antiPatterns: [...pinnedLate('antiPatterns'), ...constitution.antiPatterns],
+      principles: [...keptLate('principles'), ...constitution.principles],
+      antiPatterns: [...keptLate('antiPatterns'), ...constitution.antiPatterns],
     },
     distilledAssetIds: members.filter((m) => m.status === 'ready').map((m) => m.id),
     constitutionUpdatedAt: now(),
     updatedAt: now(),
   });
-  return usage;
+  return result;
 }
 
 export async function compileCapsuleTarget(
@@ -243,10 +248,20 @@ export const setTokenNotes = (capsuleId: string, patch: Partial<TasteCapsule['co
   editConstitution(capsuleId, (c) => ({ ...c, tokenSummary: { ...c.tokenSummary, ...patch } }));
 
 export const addRule = (capsuleId: string, kind: RuleKind, text: string) =>
-  editConstitution(capsuleId, (c) => ({ ...c, [kind]: [...c[kind], { id: newId(), text: text.trim(), pinned: false }] }));
+  editConstitution(capsuleId, (c) => ({
+    ...c,
+    [kind]: [...c[kind], { id: newId(), text: text.trim(), pinned: false, userAuthored: true }],
+  }));
 
 export const updateRule = (capsuleId: string, kind: RuleKind, id: string, patch: Partial<Omit<ConstitutionRule, 'id'>>) =>
   editConstitution(capsuleId, (c) => ({ ...c, [kind]: c[kind].map((r) => (r.id === id ? { ...r, ...patch } : r)) }));
+
+/** A hand edit makes the wording the user's own, so re-distilling keeps it. */
+export const editRuleText = (capsuleId: string, kind: RuleKind, id: string, text: string) =>
+  updateRule(capsuleId, kind, id, { text, userAuthored: true, revisedFrom: undefined });
+
+export const restoreRuleText = (capsuleId: string, kind: RuleKind, rule: ConstitutionRule) =>
+  rule.revisedFrom ? editRuleText(capsuleId, kind, rule.id, rule.revisedFrom) : Promise.resolve();
 
 export const deleteRule = (capsuleId: string, kind: RuleKind, id: string) =>
   editConstitution(capsuleId, (c) => ({ ...c, [kind]: c[kind].filter((r) => r.id !== id) }));

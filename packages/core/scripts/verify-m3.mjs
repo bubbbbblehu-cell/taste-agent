@@ -246,7 +246,8 @@ const capsule = (over = {}) => ({
     positioning: '',
     principles: [
       { id: 'p1', text: '全页只用 1 个强调色', pinned: true },
-      { id: 'p2', text: '用户手写：标题用 Inter', pinned: false },
+      { id: 'p2', text: '标题用 Inter', pinned: false, userAuthored: true },
+      { id: 'p3', text: '上一版 AI 条款：留白 ≥ 40%', pinned: false },
     ],
     antiPatterns: [{ id: 'a1', text: '禁止紫蓝渐变', pinned: true }],
     tokenSummary: { palette: [] },
@@ -265,27 +266,85 @@ await check('assignToCapsules: null and unknown labels are skipped', async () =>
 });
 
 // ---------- constitution ----------
-await check('distillConstitution: pinned kept verbatim and first, duplicates dropped, prompt carries locked + user rules', async () => {
-  queue({
-    body: shape.anthropic(
-      JSON.stringify({
-        positioning: '暗底产品官网，单强调色。',
-        principles: ['全页只用 1 个强调色。', 'H1 与正文字号比 ≥ 3:1', '正文 16px，行高 1.6'],
-        antiPatterns: ['禁止紫蓝渐变', '禁止卡片投影', '禁止超过 2 个字体家族'],
-        tokenSummary: { palette: ['#08090a', 'nope', '#E4F222'], typographyNotes: 'Inter Variable' },
-      })
-    ),
-  });
-  const { constitution } = await core.distillConstitution(cfg('anthropic'), capsule(), analyzed);
+const distillReply = (over = {}) => ({
+  body: shape.anthropic(
+    JSON.stringify({
+      positioning: '暗底产品官网，单强调色。',
+      principles: ['全页只用 1 个强调色。', 'H1 与正文字号比 ≥ 3:1', '强调色不超过 2 个，正文 16px'],
+      antiPatterns: ['禁止紫蓝渐变', '禁止卡片投影', '禁止霓虹发光和紫蓝渐变'],
+      tokenSummary: { palette: ['#08090a', 'nope', '#E4F222'], typographyNotes: 'Inter Variable' },
+      ...over,
+    })
+  ),
+});
+const checkReply = (issues) => ({ body: shape.anthropic(JSON.stringify({ issues })) });
+
+await check('distillConstitution: locked first, user rules verbatim, old AI rules replaced, checker fixes conflicts and repeats', async () => {
+  queue(
+    distillReply(),
+    checkReply([
+      { rule: 'G3', type: 'conflict', reason: '强调色数量越出锁定值', fixed: '正文 16px' },
+      { rule: 'G6', type: 'duplicate', reason: '紫蓝渐变已锁定', fixed: '禁止霓虹发光' },
+      { rule: 'G4', type: 'duplicate', reason: '与锁定禁令相同', fixed: null },
+    ])
+  );
+  const out = await core.distillConstitution(cfg('anthropic'), capsule(), analyzed);
+  const { constitution } = out;
   assert.deepEqual(constitution.principles[0], { id: 'p1', text: '全页只用 1 个强调色', pinned: true });
-  assert.equal(constitution.principles.length, 3);
-  assert.deepEqual(constitution.antiPatterns[0], { id: 'a1', text: '禁止紫蓝渐变', pinned: true });
-  assert.equal(constitution.antiPatterns.length, 3);
+  assert.deepEqual(constitution.principles[1], { id: 'p2', text: '标题用 Inter', pinned: false, userAuthored: true });
+  assert.deepEqual(constitution.principles.slice(2).map((r) => r.text), ['H1 与正文字号比 ≥ 3:1', '正文 16px']);
+  assert.deepEqual(constitution.antiPatterns.map((r) => r.text), ['禁止紫蓝渐变', '禁止卡片投影', '禁止霓虹发光']);
+  assert.equal(out.adjustedRules, 3);
+  assert.equal(out.revisedUserRules, 0);
+  assert.deepEqual(out.warnings, []);
+  assert.deepEqual(out.usage, { inputTokens: 200, outputTokens: 100 });
   assert.deepEqual(constitution.tokenSummary.palette, ['#08090A', '#E4F222']);
+
   const text = requests[0].body.messages[0].content.at(-1).text;
   assert.match(text, /\[原则\] 全页只用 1 个强调色/);
-  assert.match(text, /用户手写：标题用 Inter/);
+  assert.match(text, /U1 \[原则\] 标题用 Inter/);
+  assert.match(text, /上一版提炼的条款[^\n]*\n- 上一版 AI 条款：留白 ≥ 40%/);
   assert.match(text, /真实 CSS Token 统计/);
+  assert.match(requests[1].body.system, /^你是《审美宪法》的校对员/);
+  const checkText = requests[1].body.messages[0].content.at(-1).text;
+  assert.match(checkText, /\[原则·锁定\] 全页只用 1 个强调色/);
+  assert.match(checkText, /\[原则·手写\] 标题用 Inter/);
+  assert.match(checkText, /G3 \[原则\] 强调色不超过 2 个，正文 16px/);
+  assert.match(checkText, /G6 \[禁令\] 禁止霓虹发光和紫蓝渐变/);
+});
+
+await check('distillConstitution: a contradicted user rule is revised and keeps its original wording', async () => {
+  queue(distillReply({ userRuleRevisions: [{ rule: 'U1', text: '标题用 Inter Display 600', reason: '4 个参考都用 Display 字重' }] }), checkReply([]));
+  const out = await core.distillConstitution(cfg('anthropic'), capsule(), analyzed);
+  assert.deepEqual(out.constitution.principles[1], {
+    id: 'p2',
+    text: '标题用 Inter Display 600',
+    pinned: false,
+    userAuthored: true,
+    revisedFrom: '标题用 Inter',
+  });
+  assert.equal(out.revisedUserRules, 1);
+  assert.match(requests[1].body.messages[0].content.at(-1).text, /\[原则·手写\] 标题用 Inter Display 600/);
+});
+
+await check('distillConstitution: a failed check keeps the draft and warns instead of failing', async () => {
+  queue(distillReply(), { status: 400, body: { error: { message: 'bad request' } } });
+  const out = await core.distillConstitution(cfg('anthropic'), capsule(), analyzed);
+  assert.equal(out.adjustedRules, 0);
+  assert.equal(out.warnings.length, 1);
+  assert.match(out.warnings[0], /^冲突检查没有完成/);
+  assert.ok(out.constitution.antiPatterns.some((r) => r.text === '禁止霓虹发光和紫蓝渐变'));
+});
+
+await check('distillConstitution: no locked or user rules → no check call', async () => {
+  queue(distillReply());
+  const out = await core.distillConstitution(
+    cfg('anthropic'),
+    capsule({ constitution: { positioning: '', principles: [], antiPatterns: [], tokenSummary: { palette: [] } } }),
+    analyzed
+  );
+  assert.equal(requests.length, 1);
+  assert.equal(out.constitution.principles.length, 3);
 });
 
 // ---------- prompt compile ----------
@@ -309,7 +368,25 @@ await check('compile: vague words + missing locked rules trigger one rewrite', a
   assert.deepEqual(out.warnings, []);
   assert.ok(!out.content.startsWith('```'));
   assert.match(requests[0].body.messages[0].content, /2 locked rules/);
+  assert.match(requests[0].body.messages[0].content, /placeholders in curly braces/);
+  assert.ok(!requests[0].body.messages[0].content.includes('Timing numbers'));
   assert.match(requests[0].body.messages[1].content[0].text, /Observed CSS tokens/);
+});
+
+await check('compile (en): leftover Chinese triggers a rewrite; the capsule name is allowed', async () => {
+  queue(
+    { body: shape.openai('# 暗色极简产品官网 — Design Taste\n- [LOCKED] 全页只用 1 个强调色\n- [LOCKED] MUST NOT use purple-blue gradients') },
+    { body: shape.openai('# 暗色极简产品官网 — Design Taste\n- [LOCKED] Use exactly 1 accent color\n- [LOCKED] MUST NOT use purple-blue gradients') }
+  );
+  const out = await core.compileTargetPrompt(cfg('openai'), pinnedCapsule, analyzed, 'general', 'en');
+  assert.equal(requests.length, 2);
+  assert.match(requests[1].body.messages[1].content[0].text, /英文版里有 1 行仍含中文，例如「- \[LOCKED\] 全页只用 1 个强调色」/);
+  assert.deepEqual(out.warnings, []);
+  assert.match(requests[0].body.messages[0].content, /translate them faithfully/);
+});
+
+await check('findChineseLines skips the capsule name', async () => {
+  assert.deepEqual(core.findChineseLines('# 暗色官网 — Taste\nok\n用中文', '暗色官网'), ['用中文']);
 });
 
 await check('compile: still missing locked rules after rewrite → appended verbatim, vague words reported', async () => {
@@ -318,6 +395,7 @@ await check('compile: still missing locked rules after rewrite → appended verb
   assert.match(out.content, /## Locked Rules\n- \[LOCKED\] 全页只用 1 个强调色\n- \[LOCKED\] 禁止紫蓝渐变/);
   assert.deepEqual(out.warnings, ['含有空泛词：stunning']);
   assert.match(requests[0].body.messages[0].content, /Simplified Chinese/);
+  assert.match(requests[0].body.messages[0].content, /Timing numbers/);
   assert.ok(!requests[0].body.messages[1].content[0].text.includes('Observed CSS tokens'));
 });
 

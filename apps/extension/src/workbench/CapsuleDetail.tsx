@@ -18,8 +18,10 @@ import {
   deleteCapsule,
   deleteRule,
   distillCapsule,
+  editRuleText,
   hasConstitution,
   removeAssetFromCapsule,
+  restoreRuleText,
   rollbackPrompt,
   savePromptVersion,
   setPositioning,
@@ -192,7 +194,11 @@ function AssetPool({ capsule, members, assets }: { capsule: TasteCapsule; member
 function RuleItem({ capsuleId, kind, rule }: { capsuleId: string; kind: RuleKind; rule: ConstitutionRule }) {
   const [editing, setEditing] = useState(false);
   return (
-    <li className="group flex items-start gap-3 border-t border-line py-2.5 text-[13px]" data-rule-pinned={rule.pinned}>
+    <li
+      className="group flex items-start gap-3 border-t border-line py-2.5 text-[13px]"
+      data-rule-pinned={rule.pinned}
+      data-rule-user={rule.userAuthored ? 'true' : undefined}
+    >
       <div className="min-w-0 flex-1">
         {editing ? (
           <textarea
@@ -204,13 +210,30 @@ function RuleItem({ capsuleId, kind, rule }: { capsuleId: string; kind: RuleKind
               const text = e.target.value.trim();
               setEditing(false);
               if (!text) void deleteRule(capsuleId, kind, rule.id);
-              else if (text !== rule.text) void updateRule(capsuleId, kind, rule.id, { text });
+              else if (text !== rule.text) void editRuleText(capsuleId, kind, rule.id, text);
             }}
           />
         ) : (
           <button type="button" className="w-full text-left leading-6" onClick={() => setEditing(true)}>
             {rule.text}
+            {rule.userAuthored && !rule.pinned && (
+              <span className="ml-2 text-[11px] text-faint" title="你写过或改过这条，重新提炼时原样保留">
+                手写
+              </span>
+            )}
           </button>
+        )}
+        {rule.revisedFrom && !editing && (
+          <p className="mt-1 text-[11px] leading-5 text-faint" data-rule-revised>
+            提炼时按新素材改写过。原文：{rule.revisedFrom}
+            <button
+              type="button"
+              className="ml-2 text-muted underline-offset-2 hover:text-ink hover:underline"
+              onClick={() => restoreRuleText(capsuleId, kind, rule)}
+            >
+              恢复原文
+            </button>
+          </p>
         )}
       </div>
       <div className="flex shrink-0 items-center gap-2 pt-0.5">
@@ -271,18 +294,20 @@ function RuleList({ capsule, kind, label, placeholder }: { capsule: TasteCapsule
 function ConstitutionPanel({ capsule, members }: { capsule: TasteCapsule; members: AssetItem[] }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [usage, setUsage] = useState<TokenUsage | null>(null);
+  const [result, setResult] = useState<Awaited<ReturnType<typeof distillCapsule>> | null>(null);
   const c = capsule.constitution;
   const exists = hasConstitution(capsule);
   const ready = members.filter((m) => m.status === 'ready').length;
   const pending = undistilledCount(capsule, members);
   const pinned = [...c.principles, ...c.antiPatterns].filter((r) => r.pinned).length;
+  const handWritten = [...c.principles, ...c.antiPatterns].filter((r) => r.userAuthored && !r.pinned).length;
 
   const distill = async () => {
     setBusy(true);
     setError(null);
+    setResult(null);
     try {
-      setUsage(await distillCapsule(capsule.id));
+      setResult(await distillCapsule(capsule.id));
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -301,8 +326,24 @@ function ConstitutionPanel({ capsule, members }: { capsule: TasteCapsule; member
       <div className="space-y-1 text-xs leading-5 text-muted">
         {ready === 0 && <p>胶囊里还没有已解析的素材。</p>}
         {exists && pending > 0 && <p>有 {pending} 条新素材还没提炼进宪法。</p>}
-        {pinned > 0 && <p>已锁定 {pinned} 条，重新提炼时原样保留。</p>}
-        {usage && <p className="text-faint">本次用量 {formatUsage(usage)}</p>}
+        {(pinned > 0 || handWritten > 0) && (
+          <p>
+            {[pinned > 0 && `已锁定 ${pinned} 条`, handWritten > 0 && `手写 ${handWritten} 条`].filter(Boolean).join('、')}
+            ，重新提炼时原样保留。
+          </p>
+        )}
+        {result && result.adjustedRules > 0 && (
+          <p>新条款里有 {result.adjustedRules} 条和锁定或手写条款矛盾、重复，已自动改写或删除。</p>
+        )}
+        {result && result.revisedUserRules > 0 && (
+          <p>有 {result.revisedUserRules} 条手写条款和新素材冲突，已改写，可在条款下方恢复原文。</p>
+        )}
+        {result?.warnings.map((w) => (
+          <p key={w} className="text-accent">
+            {w}
+          </p>
+        ))}
+        {result && <p className="text-faint">本次用量 {formatUsage(result.usage)}</p>}
         {error && <p className="text-accent">{error}</p>}
       </div>
 

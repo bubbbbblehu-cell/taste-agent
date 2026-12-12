@@ -12,10 +12,13 @@ import {
   openCollectorWindow,
   type CollectorWindow,
 } from './collectorWindow';
-import { extractWebTokens, scrollPageTo, type ExtractedPage } from './extractWebTokens';
+import { extractWebTokens, readPageContentState, scrollPageTo, type ExtractedPage } from './extractWebTokens';
 
 const LOAD_TIMEOUT_MS = 12_000;
 const HYDRATION_MS = 1_500;
+const CONTENT_TIMEOUT_MS = 8_000;
+const CONTENT_POLL_MS = 400;
+const MIN_CONTENT_TEXT = 40;
 const SCROLL_SETTLE_MS = 700;
 const MAX_VIEWPORTS = 3;
 
@@ -64,6 +67,25 @@ async function runInPage<T>(tabId: number, func: (...args: any[]) => T, args: un
     return result?.result as T;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/**
+ * `complete` fires long before a client-rendered page paints its content, so keep
+ * polling until there is real text or media, no spinner, and two identical reads.
+ * Pages that never get there are captured anyway and left to the noise check.
+ */
+async function waitForContent(tabId: number): Promise<void> {
+  const deadline = Date.now() + CONTENT_TIMEOUT_MS;
+  let previous = '';
+  while (Date.now() < deadline) {
+    const state = await runInPage(tabId, readPageContentState).catch(() => null);
+    if (state) {
+      const hasContent = state.textLength >= MIN_CONTENT_TEXT || state.mediaCount > 0;
+      if (hasContent && !state.busy && state.signature === previous) return;
+      previous = state.signature;
+    }
+    await sleep(CONTENT_POLL_MS);
   }
 }
 
@@ -131,6 +153,7 @@ async function collectWebsite(collector: CollectorWindow, item: QueueItem): Prom
   if (!tab.url || !/^https?:/i.test(tab.url)) {
     return { kind: 'needs_manual', reason: load === 'timeout' ? '加载超时' : '页面加载失败' };
   }
+  await waitForContent(collector.tabId);
 
   let page: ExtractedPage;
   try {

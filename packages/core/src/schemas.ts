@@ -158,6 +158,10 @@ export const ConstitutionRuleSchema = z.object({
   id: z.string(),
   text: z.string(),
   pinned: z.boolean().default(false),
+  /** Written or edited by the user; re-distilling keeps it verbatim unless the references clearly contradict it. */
+  userAuthored: z.boolean().optional(),
+  /** The user's own wording, set when a re-distill revised a user-authored rule. */
+  revisedFrom: z.string().optional(),
 });
 
 /** Versions kept per target, including the current one. */

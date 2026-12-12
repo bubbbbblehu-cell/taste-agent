@@ -95,7 +95,7 @@ Taste Agent V1 采用 **Local-first（本地优先）+ 零云端数据库 + 用�
 1. 工作台「导入 Chrome 书签」弹窗调用 `chrome.bookmarks.getTree()` 展示文件夹勾选树；用户勾选后，URL 经 `canonicalizeUrl` 规范化去重，已收录或已在队列中的条目不可再选。
 2. 选中的 URL 连同来源（`sourceEntry: 'chrome_bookmark'`、`sourcePath` = 书签文件夹路径，见 3.1 E）写入 IndexedDB `queue` 表（状态 `queued`），工作台发送 `queue:kick` 消息唤醒 Background。
 3. Background 以 `concurrency = 1` 处理队列，所有页面都在**一个最小化的采集窗口**里打开，复用窗口内唯一的标签页（截图方式见第 4 点）：
-   1. `tabs.update` 载入 URL，轮询 `status === 'complete'`（最长超时 `12s`），再等 `1500ms` 水合稳定期；
+   1. `tabs.update` 载入 URL，轮询 `status === 'complete'`（最长超时 `12s`），再等 `1500ms` 水合稳定期；然后每 `400ms` 注入 `readPageContentState` 轮询（最长 `8s`），直到页面有实际内容（可见文字 ≥ 40 字或首屏有已加载的图片 / 视频 / 大尺寸 SVG）、没有可见的转圈或进度条，且连续两次读数一致才截图，避免单页应用截到加载占位；超时仍照常截图，交给噪声判定；
    2. 最终地址不是 http(s)（如加载失败）→ 标记 `needs_manual`；
    3. `chrome.scripting.executeScript` 按需注入 `src/collectors/extractWebTokens.ts`（`injectImmediately`，8s 超时），抽取真实 DOM Computed Styles（字体、背景/文字/强调色 Hex、圆角、阴影、最大宽度），并检测登录墙 → 命中则标记 `needs_manual`；
    4. 逐屏滚动（每屏停 `700ms`）并截图，最多 3 屏；每张经 `OffscreenCanvas` 压缩为短边 ≤ `768px` 的 WebP 写入 `blobs` 表，键为 `<assetId>:frame:<序号>`；
@@ -154,6 +154,8 @@ Stage 1: 单条解析（解析模型，便宜的多模态模型）        core/a
         设置页「采集完自动解析」默认关闭
   输入：≤ 3 张短边 ≤ 768px 的 WebP 截图/关键帧 + 真实 CSS Token + 来源路径 + 用户正反批注
   输出：严格符合 AestheticDNA Zod Schema 的 JSON + aestheticScore(1-10)，校验失败纠错重试 1 次
+  评分：Prompt 里带锚点（4–5 常见 / 6–7 有 1–2 个可复用手法，平均约 6 / 8 自成体系 / 9–10 罕见标杆），
+        避免分数挤在 8–9
   过滤：aestheticScore < 4，或模型判定为非审美内容（404 页、纯文字公告、二维码/支付截图等）
         → 素材 status 置为 'noise'，归入「疑似噪音」并记录 noiseReason，可一键恢复
   社媒视频：只有封面时按「封面 + 文案 + 作者」保守推断，analysis.limitedPrecision = true
@@ -162,25 +164,36 @@ Stage 1: 单条解析（解析模型，便宜的多模态模型）        core/a
 
 Stage 2: 审美胶囊编排（AI 建议 + 人工确认）              core/capsules.ts
   智能分组：≥ 5 条未归入的 ready 素材时可用，编译模型把 DNA 文本摘要（以 A1/A2 短标签代替 UUID，
-           书签文件夹等来源路径作为线索）分成 2–5 个胶囊候选；用户在确认框里改名、改描述、
-           剔除素材、取消勾选后才创建
+           书签文件夹等来源路径作为线索）分成 1–5 个胶囊候选。宁少勿多：每组至少 3 条，
+           只有配色基调、密度或介质根本不同才拆开，凑不满 3 条的先不放；
+           用户在确认框里改名、改描述、剔除素材、取消勾选后才创建
   新素材归档：每批解析结束后，解析模型为「未归入任何胶囊」的新素材挑选已有胶囊，
            写入 capsuleSuggestion，卡片上显示「建议归入 ××」，一键加入或忽略
   手动：新建胶囊、批量「加入胶囊」、在胶囊里添加 / 移出素材；所有多对多关系在一个事务里双向更新
 
 Stage 3a: 审美宪法（编译模型，中文）                    core/distill.ts distillConstitution
-  输入：胶囊内 ready 素材的 DNA 摘要 + 跨网站的真实 CSS Token 频次统计 + 已锁定条款 + 用户手写条款
-  输出：定位、5–9 条原则、5–9 条禁令、Token 摘要
-  锁定：pinned 条款原样保留并排在最前，模型输出里与之重复的条目按归一化文本去重丢弃；
-        未锁定条款整体被新结果替换。用户可直接编辑、锁定、删除、新增任意条款
+  输入：胶囊内 ready 素材的 DNA 摘要 + 跨网站的真实 CSS Token 频次统计 + 已锁定条款
+        + 手写条款（U1、U2… 标签）+ 上一版 AI 条款（仅供参考）
+  输出：定位、5–9 条原则、5–9 条禁令、Token 摘要、userRuleRevisions（通常为空）
+  排序：锁定条款 → 手写条款 → 新生成条款。
+  锁定：pinned 条款原样保留，模型输出里与之重复的条目按归一化文本去重丢弃。
+  手写：userAuthored 条款（用户新增，或改过文字的 AI 条款）默认原样保留；只有参考素材明确反驳时，
+        模型才在 userRuleRevisions 里给出改写，条款记下 revisedFrom，界面显示原文并可一键恢复。
+        其余未锁定的 AI 条款整体被新结果替换
+  冲突检查：存在锁定或手写条款时追加 1 次调用（RULE_CHECK_SYSTEM），找出新条款中与固定条款矛盾
+        （含数值范围越界）或重复（含部分重复）的条目，改写或删除；该调用失败只产生警告，不丢弃结果。
+        界面显示「已自动改写或删除 N 条」
   记录：constitutionUpdatedAt（任何改动都会更新）与 distilledAssetIds（提示「N 条新素材尚未提炼」）
 
 Stage 3b: 多目标 Prompt 编译（编译模型，默认英文，可切中文）  core/distill.ts compileTargetPrompt
   输入：宪法 + 最强的参考素材摘要（ui_code 额外带真实 CSS Token），不发送任何图片
   输出：面向 ui_code / video_gen / image_gen / general 的可执行 Markdown
-  校验：锁定条款必须以「[LOCKED] 」行出现，空泛词（sleek / 高级感 等）由 findVagueTerms 检出，
-        不合格时带着问题清单重写 1 次；锁定条款仍缺失则原样追加到「## Locked Rules」，
-        剩余问题作为警告显示在界面上
+  约束：不编造产品名、文案、台词、字幕等内容，一律写成 {product name} 之类的占位符；
+        video_gen 的时长 / BPM / 转场时间只能来自宪法或素材，否则写占位符
+  校验：锁定条款必须以「[LOCKED] 」行出现（英文版须翻译，反馈里列出全部锁定条款原文）；
+        空泛词（sleek / 高级感 等）由 findVagueTerms 检出；英文版里除胶囊名外不得残留中文
+        （findChineseLines）。不合格时带着问题清单重写 1 次；锁定条款仍缺失则原样追加到
+        「## Locked Rules」，剩余问题作为警告显示在界面上
   快照：每次编译、手动修改都经 appendPromptVersion 存为新版本，每个 target 最多 10 版；
         回滚 = 把旧版本内容存为新版本（回滚本身也可撤销），界面提供行级 diff；
         宪法或语言在编译之后改过的 target 标记为「建议重新编译」
