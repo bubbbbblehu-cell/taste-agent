@@ -11,6 +11,9 @@ export const ProviderConfigSchema = z.object({
   baseUrl: z.string().url(),
   apiKey: z.string(),
   model: z.string(),
+  /** Optional USD prices per million tokens, used only to show cost estimates. */
+  inputPricePerMTok: z.number().nonnegative().optional(),
+  outputPricePerMTok: z.number().nonnegative().optional(),
 });
 export type ProviderConfig = z.infer<typeof ProviderConfigSchema>;
 

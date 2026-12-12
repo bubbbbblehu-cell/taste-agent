@@ -1,0 +1,475 @@
+// End-to-end self-check for milestone 3 (analysis → capsules → constitution →
+// prompts), run against a real Chrome with the built extension.
+//
+// No real API key or network is needed: a local HTTP server impersonates
+// Gemini, and assets are seeded straight into IndexedDB with generated WebP
+// screenshots. Every step is driven through the workbench UI, then verified in
+// IndexedDB and in the requests the mock model received.
+//
+// Usage (from apps/extension, after `pnpm build`):
+//   node scripts/e2e-m3-pipeline.mjs
+import http from 'node:http';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const extDir = path.resolve(here, '..');
+const repoRoot = path.resolve(extDir, '../..');
+const outDir = path.join(repoRoot, '.cache/e2e');
+const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const API_KEY = 'e2e-key';
+
+// ---------- mock Gemini ----------
+const requests = [];
+const kindOf = (system) =>
+  system.startsWith('你是资深的视觉设计') ? 'analyze'
+  : system.startsWith('你是审美策展人') ? 'group'
+  : system.startsWith('你负责把新解析的素材') ? 'assign'
+  : system.startsWith('你是审美总监') ? 'distill'
+  : 'compile';
+
+const dna = (title) => {
+  const portfolio = title.includes('作品集');
+  return {
+    isAestheticContent: !title.includes('404'),
+    ...(title.includes('404') ? { noiseReason: '这是 404 错误页' } : {}),
+    domain: 'web_ui',
+    summary: portfolio ? '米白底黑字，衬线大标题占首屏 40%。' : '近黑底单强调色，H1 72px 对正文 16px。',
+    palette: portfolio
+      ? [{ hex: '#F4F1EA', role: 'bg', weight: 0.7 }, { hex: '#111111', role: 'text', weight: 0.3 }]
+      : [{ hex: '#08090A', role: 'bg', weight: 0.7 }, { hex: '#F7F8F8', role: 'text', weight: 0.25 }, { hex: '#E4F222', role: 'accent', weight: 0.05 }],
+    visualTraits: { density: 'airy', contrast: 'high', typographyMood: portfolio ? 'GT Sectra 衬线' : 'Inter 510' },
+    inferredAntiPatterns: ['禁止卡片投影', '禁止超过 2 个字体家族'],
+    tags: portfolio ? ['作品集', '衬线'] : ['暗色', '产品官网'],
+    aestheticScore: title.includes('404') ? 2 : 8,
+  };
+};
+
+let distillCount = 0;
+function reply(kind, system, text) {
+  if (kind === 'analyze') return dna(text.match(/^标题：(.*)$/m)?.[1] ?? '');
+  const rows = [...text.matchAll(/^([AC]\d+): (\{.*\})$/gm)].map((m) => ({ label: m[1], data: JSON.parse(m[2]) }));
+  if (kind === 'group') {
+    const pick = (word) => rows.filter((r) => r.label.startsWith('A') && r.data.title.includes(word)).map((r) => r.label);
+    return {
+      capsules: [
+        { name: '暗色极简产品官网', description: 'SaaS 产品官网', primaryMedia: 'website', assets: pick('产品站'), rationale: '同为近黑底单强调色' },
+        { name: '编辑感作品集', description: '个人作品集', primaryMedia: 'website', assets: pick('作品集'), rationale: '米白底衬线标题' },
+      ],
+    };
+  }
+  if (kind === 'assign') {
+    const product = rows.find((r) => r.label.startsWith('C') && r.data.name.includes('产品'));
+    return {
+      assignments: rows
+        .filter((r) => r.label.startsWith('A'))
+        .map((r) => ({ asset: r.label, capsule: product?.label ?? null, reason: '同为近黑底单强调色' })),
+    };
+  }
+  if (kind === 'distill') {
+    distillCount++;
+    return {
+      positioning: 'SaaS 产品官网，近黑底配单一荧光强调色。',
+      principles:
+        distillCount === 1
+          ? ['全页只用 1 个强调色 #E4F222，面积 ≤ 5%', 'H1 与正文字号比 ≥ 4:1', '正文 16px，行高 1.6']
+          : ['全页只用 1 个强调色 #E4F222，面积 ≤ 5%。', '内容最大宽度 1200px', '分区间距 120–160px', '按钮圆角 8px'],
+      antiPatterns: ['禁止紫蓝渐变', '禁止卡片投影', '禁止超过 2 个字体家族'],
+      tokenSummary: { palette: ['#08090A', '#F7F8F8', '#E4F222'], typographyNotes: 'Inter 510 / 400' },
+    };
+  }
+  const locked = [...text.matchAll(/^- \[LOCKED\] (.*)$/gm)].map((m) => m[1]);
+  const target = system.match(/Target: (.*)/)?.[1] ?? '';
+  return [
+    `# Taste — ${target.slice(0, 40)}`,
+    '## Positioning',
+    'Near-black SaaS site with a single #E4F222 accent.',
+    '## Rules',
+    ...locked.map((t) => `- [LOCKED] ${t}`),
+    '- Body 16px / line-height 1.6',
+    '## Anti-Patterns',
+    '- MUST NOT use purple-blue gradients',
+  ].join('\n');
+}
+
+const server = http.createServer((req, res) => {
+  let raw = '';
+  req.on('data', (c) => (raw += c));
+  req.on('end', () => {
+    const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, cors);
+      return res.end();
+    }
+    const body = JSON.parse(raw || '{}');
+    const system = body.systemInstruction?.parts?.[0]?.text ?? '';
+    const parts = body.contents?.[0]?.parts ?? [];
+    const text = parts.find((p) => p.text)?.text ?? '';
+    const kind = kindOf(system);
+    requests.push({ kind, url: req.url, key: req.headers['x-goog-api-key'], system, text, images: parts.filter((p) => p.inlineData).map((p) => p.inlineData.mimeType) });
+    const out = reply(kind, system, text);
+    res.writeHead(200, { 'content-type': 'application/json', ...cors });
+    res.end(
+      JSON.stringify({
+        candidates: [{ content: { parts: [{ text: typeof out === 'string' ? out : JSON.stringify(out) }] } }],
+        usageMetadata: { promptTokenCount: 1200, candidatesTokenCount: 300 },
+      })
+    );
+  });
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${server.address().port}`;
+
+// ---------- minimal CDP over --remote-debugging-pipe ----------
+const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'taste-agent-e2e-m3-'));
+const chrome = spawn(
+  CHROME,
+  [`--user-data-dir=${profile}`, '--remote-debugging-pipe', '--enable-unsafe-extension-debugging', '--no-first-run', '--no-default-browser-check', '--window-size=1440,900', 'about:blank'],
+  { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] }
+);
+const toChrome = chrome.stdio[3];
+const fromChrome = chrome.stdio[4];
+let nextId = 1;
+const pending = new Map();
+let buffer = '';
+fromChrome.on('data', (chunk) => {
+  buffer += chunk.toString('utf8');
+  let end;
+  while ((end = buffer.indexOf('\0')) >= 0) {
+    const msg = JSON.parse(buffer.slice(0, end));
+    buffer = buffer.slice(end + 1);
+    if (msg.id && pending.has(msg.id)) {
+      const { resolve, reject } = pending.get(msg.id);
+      pending.delete(msg.id);
+      msg.error ? reject(new Error(`${msg.error.message} ${msg.error.data ?? ''}`)) : resolve(msg.result);
+    }
+  }
+});
+const send = (method, params = {}, sessionId) =>
+  new Promise((resolve, reject) => {
+    const id = nextId++;
+    pending.set(id, { resolve, reject });
+    toChrome.write(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }) + '\0');
+  });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+let sessionId;
+async function evaluate(fn, ...args) {
+  const expression = `(${fn})(...${JSON.stringify(args)})`;
+  const res = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId);
+  if (res.exceptionDetails) throw new Error(res.exceptionDetails.exception?.description ?? res.exceptionDetails.text);
+  return res.result.value;
+}
+
+async function waitFor(label, fn, args = [], timeoutMs = 30_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const value = await evaluate(fn, ...args).catch(() => undefined);
+    if (value) return value;
+    await sleep(300);
+  }
+  throw new Error(`timed out waiting for: ${label}`);
+}
+
+let failed = false;
+let passed = 0;
+function check(name, ok, detail = '') {
+  if (ok) passed++;
+  else failed = true;
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`);
+}
+
+// ---------- in-page helpers ----------
+async function pageDb(op, payload) {
+  const db = await new Promise((resolve, reject) => {
+    const req = indexedDB.open('taste-agent-local-db');
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  const all = (store) =>
+    new Promise((resolve, reject) => {
+      const req = db.transaction(store).objectStore(store).getAll();
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  try {
+    if (op === 'read') {
+      const [assets, capsules, analysis] = await Promise.all([all('assets'), all('capsules'), all('analysis')]);
+      return { assets, capsules, analysis };
+    }
+    const shot = async (bg, fg) => {
+      const canvas = new OffscreenCanvas(768, 480);
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, 768, 480);
+      ctx.fillStyle = fg;
+      ctx.fillRect(64, 96, 420, 56);
+      ctx.fillRect(64, 176, 300, 14);
+      ctx.fillRect(64, 200, 260, 14);
+      return canvas.convertToBlob({ type: 'image/webp', quality: 0.8 });
+    };
+    const blobs = [];
+    for (const a of payload.assets) {
+      const dark = !a.title.includes('作品集');
+      blobs.push({ key: `${a.id}:frame:0`, blob: await shot(dark ? '#08090A' : '#F4F1EA', dark ? '#E4F222' : '#111111') });
+    }
+    const tx = db.transaction(['assets', 'blobs', 'settings'], 'readwrite');
+    for (const a of payload.assets) tx.objectStore('assets').put(a);
+    for (const b of blobs) {
+      tx.objectStore('blobs').put({ key: b.key, mimeType: 'image/webp', blob: b.blob, width: 768, height: 480, createdAt: new Date().toISOString() });
+    }
+    if (payload.settings) for (const s of payload.settings) tx.objectStore('settings').put(s);
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+    return true;
+  } finally {
+    db.close();
+  }
+}
+
+function pageClick(text, exact, within) {
+  const root = within ? document.querySelector(within) : document;
+  if (!root) return 'no-root';
+  const btn = [...root.querySelectorAll('button')].find((b) => {
+    const t = b.textContent.trim();
+    return exact ? t === text : t.startsWith(text);
+  });
+  if (!btn) return 'missing';
+  if (btn.disabled) return 'disabled';
+  btn.click();
+  return 'ok';
+}
+
+async function pageSetValue(selector, value, enter) {
+  const el = document.querySelector(selector);
+  if (!el) return false;
+  const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement : el instanceof HTMLSelectElement ? HTMLSelectElement : HTMLInputElement;
+  Object.getOwnPropertyDescriptor(proto.prototype, 'value').set.call(el, value);
+  el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+  if (enter) {
+    // Let React commit the new value before the key handler reads it.
+    await new Promise((r) => setTimeout(r, 100));
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  }
+  return true;
+}
+
+const bodyHas = (text) => document.body.innerText.includes(text);
+
+async function click(text, { exact = false, within = null } = {}) {
+  const deadline = Date.now() + 10_000;
+  let state;
+  while (Date.now() < deadline) {
+    state = await evaluate(pageClick, text, exact, within);
+    if (state === 'ok') return;
+    await sleep(250);
+  }
+  throw new Error(`could not click "${text}": ${state}`);
+}
+const read = () => evaluate(pageDb, 'read');
+async function waitDb(label, predicate, timeoutMs = 30_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const snap = await read().catch(() => null);
+    if (snap && predicate(snap)) return snap;
+    await sleep(400);
+  }
+  throw new Error(`timed out waiting for: ${label}`);
+}
+const capsuleIn = (snap, id) => snap.capsules.find((c) => c.id === id);
+async function screenshot(name) {
+  await sleep(600);
+  const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false }, sessionId);
+  const file = path.join(outDir, name);
+  await fs.writeFile(file, Buffer.from(shot.data, 'base64'));
+  console.log(`      screenshot ${file}`);
+}
+async function reload() {
+  await send('Page.reload', {}, sessionId);
+  await sleep(500);
+  await waitFor('workbench ready', () => document.readyState === 'complete' && !!document.querySelector('aside'));
+  await sleep(500);
+}
+
+// ---------- fixtures ----------
+const now = Date.now();
+const asset = (n, title, folder, status = 'pending') => ({
+  id: `m3-${n}`,
+  sourcePlatform: 'chrome_bookmark',
+  sourceEntry: 'chrome_bookmark',
+  sourcePath: ['书签栏', 'E2E 灵感', folder],
+  mediaType: 'website',
+  canonicalUrl: `https://e2e-${n}.example/`,
+  title,
+  capturedAt: new Date(now - n * 1000).toISOString(),
+  localMedia: { coverBlobKey: `m3-${n}:frame:0`, frameBlobKeys: [`m3-${n}:frame:0`] },
+  rawWebTokens: {
+    fonts: { heading: [folder === '作品集' ? 'GT Sectra' : 'Inter'], body: ['Inter'] },
+    colors: { background: [folder === '作品集' ? '#F4F1EA' : '#08090A'], text: ['#F7F8F8'], accent: ['#E4F222'] },
+    radii: ['8px'],
+    shadows: [],
+    maxWidth: '1200px',
+  },
+  status,
+  capsuleIds: [],
+});
+const initial = [
+  ...[1, 2, 3, 4].map((n) => asset(n, `产品站 ${n}`, '产品')),
+  ...[5, 6, 7].map((n) => asset(n, `作品集 ${n - 4}`, '作品集')),
+  asset(8, '404 Not Found', '产品'),
+];
+const providerConfig = (model) => ({ provider: 'gemini', baseUrl: base, apiKey: API_KEY, model, inputPricePerMTok: 0.3, outputPricePerMTok: 2.5 });
+
+// ---------- run ----------
+try {
+  await fs.mkdir(outDir, { recursive: true });
+  const { id: extId } = await send('Extensions.loadUnpacked', { path: path.join(extDir, '.output/chrome-mv3') });
+  console.log(`extension loaded: ${extId}; mock model at ${base}`);
+  const { targetId } = await send('Target.createTarget', { url: `chrome-extension://${extId}/workbench.html` });
+  ({ sessionId } = await send('Target.attachToTarget', { targetId, flatten: true }));
+  await send('Runtime.enable', {}, sessionId);
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
+  await waitFor('workbench ready', () => document.readyState === 'complete' && !!document.querySelector('aside'));
+
+  await evaluate(pageDb, 'seed', {
+    assets: initial,
+    settings: [{ key: 'modelSettings', value: { parse: providerConfig('mock-parse'), compile: providerConfig('mock-compile') } }],
+  });
+  await reload();
+
+  // 1. Batch analysis from the inbox.
+  console.log('\n— analysis');
+  await click('解析 8 条');
+  await waitFor('analyze dialog', bodyHas, ['开始解析']);
+  const dialogText = await evaluate(() => document.body.innerText);
+  check('analyze dialog shows model and estimate with USD', /mock-parse/.test(dialogText) && /预估用量/.test(dialogText) && /\$\d/.test(dialogText));
+  await click('开始解析', { exact: true });
+  let snap = await waitDb('all analyzed', (s) => s.assets.length === 8 && s.assets.every((a) => a.status === 'ready' || a.status === 'noise'), 60_000);
+  const ready = snap.assets.filter((a) => a.status === 'ready');
+  const noise = snap.assets.filter((a) => a.status === 'noise');
+  check('7 assets ready, 404 page marked as noise', ready.length === 7 && noise.length === 1 && noise[0].title.includes('404'));
+  check('noise reason stored', noise[0]?.analysis?.noiseReason === '这是 404 错误页');
+  check('analysis meta recorded (model, usage)', ready.every((a) => a.analysis?.model === 'mock-parse' && a.analysis.usage.inputTokens === 1200 && a.dna?.summary));
+  const analyzeReqs = requests.filter((r) => r.kind === 'analyze');
+  check('analysis requests carry WebP screenshots (≤3) and the real CSS tokens', analyzeReqs.length === 8 && analyzeReqs.every((r) => r.images.length >= 1 && r.images.length <= 3 && r.images.every((m) => m === 'image/webp') && r.text.includes('真实 CSS Token')));
+  await waitFor('noise tab count', bodyHas, ['疑似噪音']);
+  await screenshot('m3-inbox.png');
+
+  // 2. Smart grouping.
+  console.log('\n— grouping');
+  await click('审美胶囊', { within: 'aside' });
+  await click('智能分组', { exact: true });
+  await waitFor('grouping dialog', bodyHas, ['创建 2 个胶囊']);
+  await screenshot('m3-grouping.png');
+  await click('创建 2 个胶囊', { exact: true });
+  await waitFor('capsules created', () => document.querySelectorAll('[data-capsule-id]').length === 2);
+  snap = await read();
+  const product = snap.capsules.find((c) => c.name === '暗色极简产品官网');
+  const portfolio = snap.capsules.find((c) => c.name === '编辑感作品集');
+  check('grouping created 2 capsules with the right members', product?.assetIds.length === 4 && portfolio?.assetIds.length === 3);
+  check('assets point back to their capsule', snap.assets.filter((a) => a.capsuleIds.includes(product?.id)).length === 4);
+  check('noise asset was not sent to grouping', !requests.find((r) => r.kind === 'group')?.text.includes('404'));
+  await screenshot('m3-capsules.png');
+
+  // 3. A newly analyzed asset gets a capsule suggestion chip.
+  console.log('\n— suggestion');
+  await evaluate(pageDb, 'seed', { assets: [asset(9, '产品站 5', '产品')] });
+  await reload();
+  await click('解析 1 条');
+  await click('开始解析', { exact: true });
+  await waitFor('suggestion chip', bodyHas, ['建议归入「暗色极简产品官网」'], 60_000);
+  check('assign request used the parse model', requests.some((r) => r.kind === 'assign' && r.url.includes('mock-parse')));
+  await click('加入', { exact: true, within: '[data-asset-id="m3-9"]' });
+  snap = await waitDb('suggestion accepted', (s) => capsuleIn(s, product.id)?.assetIds.includes('m3-9'), 10_000).catch(() => read());
+  const a9 = snap.assets.find((a) => a.id === 'm3-9');
+  check('accepting the chip adds the asset to the capsule', capsuleIn(snap, product.id)?.assetIds.includes('m3-9') && !a9.capsuleSuggestion && a9.capsuleIds.includes(product.id));
+
+  // 4. Constitution: distill, pin, add, re-distill.
+  console.log('\n— constitution');
+  await click('审美胶囊', { within: 'aside' });
+  await waitFor('capsule card', (id) => {
+    const card = document.querySelector(`[data-capsule-id="${id}"]`);
+    card?.click();
+    return !!card;
+  }, [product.id]);
+  await click('提炼宪法', { exact: true });
+  await waitFor('constitution distilled', () => document.querySelectorAll('[data-rules="principles"] li').length > 0);
+  snap = await read();
+  let cap = snap.capsules.find((c) => c.id === product.id);
+  check('first distillation stored rules and covered 5 members', cap.constitution.principles.length === 3 && cap.distilledAssetIds.length === 5 && !!cap.constitutionUpdatedAt);
+  const pinned = cap.constitution.principles[0];
+  await click('锁定', { exact: true, within: '[data-rules="principles"] li:first-child' });
+  await waitFor('rule pinned', () => document.querySelector('[data-rules="principles"] li:first-child')?.dataset.rulePinned === 'true');
+  await evaluate(pageSetValue, 'input[placeholder^="+ 添加一条原则"]', '用户手写：Logo 区高度 64px', true);
+  await waitFor('hand rule added', bodyHas, ['用户手写：Logo 区高度 64px']);
+  await click('重新提炼', { exact: true });
+  await waitFor('second distillation', () => !document.body.innerText.includes('提炼中…') && document.body.innerText.includes('内容最大宽度 1200px'), [], 30_000);
+  snap = await read();
+  cap = snap.capsules.find((c) => c.id === product.id);
+  const distillReq = requests.filter((r) => r.kind === 'distill').at(-1);
+  check('pinned rule kept verbatim and first after re-distill', cap.constitution.principles[0].id === pinned.id && cap.constitution.principles[0].text === pinned.text && cap.constitution.principles[0].pinned);
+  check('near-duplicate of the pinned rule dropped', cap.constitution.principles.filter((r) => r.text.startsWith('全页只用 1 个强调色')).length === 1);
+  check('distill prompt carried the locked and hand-written rules', distillReq.text.includes(`[原则] ${pinned.text}`) && distillReq.text.includes('用户手写：Logo 区高度 64px'));
+  check('distill used the compile model without images', distillReq.url.includes('mock-compile') && distillReq.images.length === 0);
+
+  // 5. Compile, edit, roll back, compile all.
+  console.log('\n— prompts');
+  await click('编译', { exact: true });
+  await waitFor('ui_code compiled', () => !!document.querySelector('[data-prompt-editor]'));
+  snap = await read();
+  cap = snap.capsules.find((c) => c.id === product.id);
+  const v1 = cap.compiledPrompts.ui_code;
+  check('ui_code prompt v1 contains the locked rule', v1?.version === 1 && v1.content.includes(`[LOCKED] ${pinned.text}`) && v1.language === 'en');
+  const compileReq = requests.filter((r) => r.kind === 'compile').at(-1);
+  check('compile request: English, DESIGN_TASTE target, CSS tokens, no images', /Write everything in English/.test(compileReq.system) && /DESIGN_TASTE\.md/.test(compileReq.system) && compileReq.text.includes('Observed CSS tokens') && compileReq.images.length === 0);
+
+  await evaluate(pageSetValue, '[data-prompt-editor]', `${v1.content}\n- MUST NOT use more than 2 font families`);
+  await click('保存为 v2', { exact: true });
+  snap = await waitDb('v2 saved', (s) => capsuleIn(s, product.id).compiledPrompts.ui_code?.version === 2);
+  cap = capsuleIn(snap, product.id);
+  check('manual edit saved as v2 (userEdited)', cap.compiledPrompts.ui_code.userEdited && cap.compiledPrompts.ui_code.history.length === 1 && cap.compiledPrompts.ui_code.content.includes('2 font families'));
+
+  await sleep(300);
+  await evaluate(pageSetValue, 'select[aria-label="版本"]', '1');
+  await waitFor('diff shown', bodyHas, ['回滚到 v1']);
+  await screenshot('m3-capsule-diff.png');
+  await click('回滚到 v1', { exact: true });
+  snap = await waitDb('rolled back', (s) => capsuleIn(s, product.id).compiledPrompts.ui_code?.version === 3);
+  cap = capsuleIn(snap, product.id);
+  check('rollback restores v1 content as v3', cap.compiledPrompts.ui_code.content === v1.content && cap.compiledPrompts.ui_code.history.length === 2);
+
+  await click('全部编译', { exact: true });
+  snap = await waitDb(
+    'all targets compiled',
+    (s) => ['video_gen', 'image_gen', 'general'].every((t) => capsuleIn(s, product.id).compiledPrompts[t]) && capsuleIn(s, product.id).compiledPrompts.ui_code.version === 4,
+    60_000
+  );
+  cap = capsuleIn(snap, product.id);
+  check('compile all produced all 4 targets with locked rules', ['ui_code', 'video_gen', 'image_gen', 'general'].every((t) => cap.compiledPrompts[t]?.content.includes(`[LOCKED] ${pinned.text}`)));
+  await waitFor('compile finished', () => !document.body.innerText.includes('编译中'), [], 10_000);
+  await screenshot('m3-capsule.png');
+
+  await click('中文', { exact: true });
+  await waitFor('language stale hint', bodyHas, ['语言已切换']);
+  check('switching to 中文 marks prompts as stale', true);
+
+  // 6. Global request checks.
+  console.log('\n— requests');
+  check('every model request used the configured key', requests.every((r) => r.key === API_KEY));
+  check('only analysis requests carried images', requests.every((r) => (r.kind === 'analyze') === r.images.length > 0));
+  console.log(`      ${requests.length} model requests: ${Object.entries(requests.reduce((m, r) => ({ ...m, [r.kind]: (m[r.kind] ?? 0) + 1 }), {})).map(([k, n]) => `${k} ${n}`).join(', ')}`);
+} catch (err) {
+  failed = true;
+  console.error('E2E error:', err);
+} finally {
+  await send('Browser.close').catch(() => chrome.kill());
+  server.close();
+  await fs.rm(profile, { recursive: true, force: true }).catch(() => undefined);
+  process.exitCode = failed ? 1 : 0;
+  console.log(failed ? `\nE2E m3: FAILED (${passed} passed)` : `\nE2E m3: PASSED (${passed} checks)`);
+}

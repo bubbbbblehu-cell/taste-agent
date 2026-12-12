@@ -1,3 +1,4 @@
+import { ANALYSIS_ALARM, runAnalysisQueue } from '@/src/analysis/analysisQueue';
 import { QUEUE_ALARM, runBookmarkQueue } from '@/src/collectors/bookmarkQueue';
 import { isRuntimeMessage } from '@/src/messages';
 
@@ -32,19 +33,22 @@ export default defineBackground(() => {
   });
 
   browser.runtime.onMessage.addListener((message: unknown) => {
-    if (isRuntimeMessage(message) && message.type === 'queue:kick') {
-      void runBookmarkQueue();
-    }
+    if (!isRuntimeMessage(message)) return undefined;
+    if (message.type === 'queue:kick') void runBookmarkQueue();
+    if (message.type === 'analysis:kick') void runAnalysisQueue();
     return undefined;
   });
 
   browser.runtime.onStartup.addListener(() => {
     void runBookmarkQueue();
+    void runAnalysisQueue();
   });
 
   browser.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === QUEUE_ALARM) void runBookmarkQueue();
+    if (alarm.name === ANALYSIS_ALARM) void runAnalysisQueue();
   });
 
   void runBookmarkQueue();
+  void runAnalysisQueue();
 });

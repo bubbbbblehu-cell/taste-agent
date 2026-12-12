@@ -14,7 +14,7 @@ export default defineConfig({
     name: 'Taste Agent',
     description:
       'Local-first personal taste agent: turn IG, X, Xiaohongshu & Chrome bookmarks into Taste Capsules and MCP prompts.',
-    permissions: ['bookmarks', 'tabs', 'activeTab', 'storage', 'sidePanel', 'scripting', 'alarms'],
+    permissions: ['bookmarks', 'tabs', 'activeTab', 'storage', 'sidePanel', 'scripting', 'alarms', 'debugger'],
     host_permissions: ['<all_urls>'],
     action: {
       default_title: 'Open Taste Agent workbench',

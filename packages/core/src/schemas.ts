@@ -9,6 +9,16 @@ export const SourcePlatformSchema = z.enum([
   'local',
 ]);
 
+/** How an item entered the library; independent of where its content is hosted. */
+export const SourceEntrySchema = z.enum([
+  'chrome_bookmark',
+  'instagram',
+  'x',
+  'xiaohongshu',
+  'quick_capture',
+  'paste',
+]);
+
 export const MediaTypeSchema = z.enum(['website', 'video', 'image']);
 
 export const AssetStatusSchema = z.enum([
@@ -81,13 +91,49 @@ export const RawWebTokensSchema = z.object({
   maxWidth: z.string().optional(),
 });
 
+export const TokenUsageSchema = z.object({
+  inputTokens: z.number().int().nonnegative(),
+  outputTokens: z.number().int().nonnegative(),
+});
+
+/** Bookkeeping for the single-item analysis; absent until the asset has been analyzed. */
+export const AssetAnalysisSchema = z.object({
+  provider: z.string(),
+  model: z.string(),
+  analyzedAt: z.string(),
+  usage: TokenUsageSchema,
+  /** Why the model judged the item non-aesthetic, when it did. */
+  noiseReason: z.string().optional(),
+  /** Analyzed from a cover image and caption only (social videos without keyframes). */
+  limitedPrecision: z.boolean().optional(),
+  /** Last failure message; cleared on success. */
+  error: z.string().optional(),
+});
+
+export const CapsuleSuggestionSchema = z.object({
+  capsuleId: z.string(),
+  reason: z.string().optional(),
+});
+
 export const AssetItemSchema = z.object({
   id: z.string(),
   sourcePlatform: SourcePlatformSchema,
+  /** Missing on records created before entries were tracked; see `sourceEntryOf`. */
+  sourceEntry: SourceEntrySchema.optional(),
+  /** Location inside the entry, e.g. bookmark folders ["书签栏", "设计"] or ["推文外链", "@handle"]. */
+  sourcePath: z.array(z.string()).optional(),
   mediaType: MediaTypeSchema,
   canonicalUrl: z.string(),
+  /** Original address as seen in the browser (may carry share tokens needed to reopen it). */
+  sourceUrl: z.string().optional(),
+  /** Platform-native post id for social items. */
+  postId: z.string().optional(),
   title: z.string(),
+  /** Full caption / post text for social items. */
+  text: z.string().optional(),
   author: z.string().optional(),
+  /** External websites linked from the post (e.g. link cards in X bookmarks). */
+  externalUrls: z.array(z.string()).optional(),
   capturedAt: z.string(),
   localMedia: z.object({
     coverBlobKey: z.string().optional(),
@@ -102,7 +148,10 @@ export const AssetItemSchema = z.object({
     .optional(),
   status: AssetStatusSchema,
   dna: AestheticDNASchema.optional(),
+  analysis: AssetAnalysisSchema.optional(),
   capsuleIds: z.array(z.string()),
+  /** AI's pick among existing capsules for an unassigned asset, awaiting user confirmation. */
+  capsuleSuggestion: CapsuleSuggestionSchema.optional(),
 });
 
 export const ConstitutionRuleSchema = z.object({
@@ -114,11 +163,14 @@ export const ConstitutionRuleSchema = z.object({
 /** Versions kept per target, including the current one. */
 export const MAX_PROMPT_VERSIONS = 10;
 
+export const PromptLanguageSchema = z.enum(['en', 'zh']);
+
 export const PromptSnapshotSchema = z.object({
   version: z.number().int().positive(),
   content: z.string(),
   userEdited: z.boolean().default(false),
   updatedAt: z.string(),
+  language: PromptLanguageSchema.optional(),
 });
 
 export const CompiledPromptEntrySchema = PromptSnapshotSchema.extend({
@@ -143,6 +195,12 @@ export const TasteCapsuleSchema = z.object({
     }),
   }),
   compiledPrompts: z.record(PromptTargetSchema, CompiledPromptEntrySchema),
+  /** Language for newly compiled prompts; the constitution itself is always Chinese. */
+  promptLanguage: PromptLanguageSchema.default('en'),
+  /** Set whenever the constitution changes (AI distillation or user edit); prompts older than this are stale. */
+  constitutionUpdatedAt: z.string().optional(),
+  /** Assets the last AI distillation saw, to tell which members are not yet reflected. */
+  distilledAssetIds: z.array(z.string()).default([]),
   updatedAt: z.string(),
 });
 
@@ -162,10 +220,15 @@ export const SyncIndexSchema = z.object({
 });
 
 export type SourcePlatform = z.infer<typeof SourcePlatformSchema>;
+export type SourceEntry = z.infer<typeof SourceEntrySchema>;
 export type MediaType = z.infer<typeof MediaTypeSchema>;
 export type AssetStatus = z.infer<typeof AssetStatusSchema>;
 export type PromptTarget = z.infer<typeof PromptTargetSchema>;
 export type PromptSnapshot = z.infer<typeof PromptSnapshotSchema>;
+export type PromptLanguage = z.infer<typeof PromptLanguageSchema>;
+export type TokenUsageRecord = z.infer<typeof TokenUsageSchema>;
+export type AssetAnalysis = z.infer<typeof AssetAnalysisSchema>;
+export type ConstitutionRule = z.infer<typeof ConstitutionRuleSchema>;
 export type CompiledPromptEntry = z.infer<typeof CompiledPromptEntrySchema>;
 export type AestheticDNA = z.infer<typeof AestheticDNASchema>;
 export type RawWebTokens = z.infer<typeof RawWebTokensSchema>;

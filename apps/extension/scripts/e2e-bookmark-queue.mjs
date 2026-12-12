@@ -1,9 +1,11 @@
-// End-to-end self-check for the bookmark collector, run against a real Chrome.
+// End-to-end self-check for the website collector, run against a real Chrome.
 //
 // Launches an isolated Chrome profile, loads .output/chrome-mv3 through the CDP
 // Extensions domain (branded Chrome ignores --load-extension), queues real URLs,
-// simulates the user switching back to the workbench (covering the collector
-// window), then reads every result back from IndexedDB.
+// simulates the user staying on the workbench, then reads every result back
+// from IndexedDB. Also checks that the collector window stays minimized, that
+// source entries/paths are recorded, and that legacy bookmark items get their
+// folder path backfilled from the real bookmark tree.
 //
 // Usage (from apps/extension, after `pnpm build`):
 //   node scripts/e2e-bookmark-queue.mjs [url ...]
@@ -129,6 +131,8 @@ async function pageSnapshot(withImages) {
       colors: a.rawWebTokens?.colors,
       radii: a.rawWebTokens?.radii,
       maxWidth: a.rawWebTokens?.maxWidth,
+      sourceEntry: a.sourceEntry,
+      sourcePath: a.sourcePath,
     })),
     blobs: await Promise.all(
       blobs.map(async (b) => ({
@@ -158,15 +162,42 @@ try {
     await sleep(250);
   }
 
+  // One real bookmark, queued below without source fields like a pre-upgrade item.
+  const legacyUrl = urls[1 % urls.length];
+  const barTitle = await evaluate(
+    sessionId,
+    async (url) => {
+      const [bar] = await chrome.bookmarks.get('1');
+      const folder = await chrome.bookmarks.create({ parentId: '1', title: 'E2E 灵感' });
+      const sub = await chrome.bookmarks.create({ parentId: folder.id, title: '字体' });
+      await chrome.bookmarks.create({ parentId: sub.id, title: 'legacy', url });
+      return bar.title;
+    },
+    legacyUrl
+  );
+  const sourceFor = (url, i) => {
+    if (url === legacyUrl) return { expectEntry: 'chrome_bookmark', expectPath: [barTitle, 'E2E 灵感', '字体'] };
+    if (i % 3 === 2) return { sourceEntry: 'paste', expectEntry: 'paste', expectPath: undefined };
+    const sourcePath = [barTitle, 'E2E 灵感', i % 2 ? '产品' : '作品集'];
+    return { sourceEntry: 'chrome_bookmark', sourcePath, expectEntry: 'chrome_bookmark', expectPath: sourcePath };
+  };
+
   const now = Date.now();
-  const items = urls.map((url, i) => ({
-    id: `e2e-${i}-${now}`,
-    url,
-    canonicalUrl: canonicalizeUrl(url),
-    title: url,
-    status: 'queued',
-    addedAt: new Date(now + i).toISOString(),
-  }));
+  const expectations = new Map();
+  const items = urls.map((url, i) => {
+    const { expectEntry, expectPath, ...source } = sourceFor(url, i);
+    const id = `e2e-${i}-${now}`;
+    expectations.set(id, { expectEntry, expectPath });
+    return {
+      id,
+      url,
+      canonicalUrl: canonicalizeUrl(url),
+      title: url,
+      ...source,
+      status: 'queued',
+      addedAt: new Date(now + i).toISOString(),
+    };
+  });
   await evaluate(sessionId, pageEnqueue, items);
   console.log(`queued ${items.length} urls`);
 
@@ -176,15 +207,32 @@ try {
   console.log('workbench brought to front (collector window covered)');
 
   const deadline = Date.now() + PER_ITEM_BUDGET_MS * urls.length;
+  const windowStates = new Set();
   let snap;
   while (Date.now() < deadline) {
     await sleep(3000);
+    const states = await evaluate(sessionId, async () => {
+      const windows = await chrome.windows.getAll({ populate: true });
+      return windows
+        .filter((w) => w.tabs?.some((t) => /^https?:/.test(t.url ?? t.pendingUrl ?? '')))
+        .map((w) => w.state);
+    });
+    for (const s of states) windowStates.add(s);
     snap = await evaluate(sessionId, pageSnapshot, false);
     const left = snap.queue.filter((q) => q.status === 'queued' || q.status === 'running').length;
     process.stdout.write(`\r  remaining ${left}/${urls.length}   `);
     if (left === 0) break;
   }
   console.log('');
+
+  // Reopening the workbench runs the bookmark-path backfill for legacy items.
+  await send('Page.reload', {}, sessionId);
+  for (let i = 0; i < 40; i++) {
+    await sleep(250);
+    const ok = await evaluate(sessionId, () => document.readyState === 'complete' && !!document.querySelector('aside')).catch(() => false);
+    if (ok) break;
+  }
+  await sleep(1500);
   snap = await evaluate(sessionId, pageSnapshot, true);
 
   await fs.mkdir(outDir, { recursive: true });
@@ -195,6 +243,17 @@ try {
     const ok = q.status === 'done' && frames.length > 0 && asset?.fonts && asset?.colors;
     if (!ok) failed = true;
     console.log(`${ok ? 'PASS' : 'FAIL'}  ${q.status.padEnd(12)} ${q.url}${q.message ? `  (${q.message})` : ''}`);
+    const expected = expectations.get(q.assetId);
+    if (expected) {
+      const sourceOk =
+        asset?.sourceEntry === expected.expectEntry &&
+        JSON.stringify(asset?.sourcePath) === JSON.stringify(expected.expectPath);
+      if (!sourceOk) failed = true;
+      console.log(
+        `        ${sourceOk ? 'PASS' : 'FAIL'}  source ${asset?.sourceEntry} / ${(asset?.sourcePath ?? []).join(' / ')}` +
+          (sourceOk ? '' : `  (expected ${expected.expectEntry} / ${(expected.expectPath ?? []).join(' / ')})`)
+      );
+    }
     for (const f of frames) {
       const shortEdge = Math.min(f.width, f.height);
       if (f.type !== 'image/webp' || shortEdge > 768) failed = true;
@@ -210,9 +269,29 @@ try {
       await fs.writeFile(file, Buffer.from(cover.dataUrl.split(',')[1], 'base64'));
     }
   }
+  // Expand the whole source tree, open one folder, and screenshot the workbench.
+  await evaluate(sessionId, async () => {
+    for (let pass = 0; pass < 4; pass++) {
+      document.querySelectorAll('aside button[aria-label="展开"]:not(.invisible)').forEach((b) => b.click());
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    const folder = [...document.querySelectorAll('aside button')].find((b) => b.textContent?.startsWith('E2E 灵感'));
+    folder?.click();
+    await new Promise((r) => setTimeout(r, 300));
+  });
+  await send('Emulation.setDeviceMetricsOverride', { width: 1360, height: 860, deviceScaleFactor: 2, mobile: false }, sessionId);
+  await sleep(500);
+  const shot = await send('Page.captureScreenshot', { format: 'png' }, sessionId);
+  await fs.writeFile(path.join(outDir, 'workbench.png'), Buffer.from(shot.data, 'base64'));
+  console.log(`workbench screenshot: ${path.join(outDir, 'workbench.png')}`);
+
   const windows = await send('Target.getTargets');
   const leftover = windows.targetInfos.filter((t) => t.type === 'page' && t.url.startsWith('http')).length;
   console.log(`\ncollector pages still open after run: ${leftover}`);
+  const states = [...windowStates];
+  const silent = states.length > 0 && states.every((s) => s === 'minimized');
+  if (!silent) failed = true;
+  console.log(`${silent ? 'PASS' : 'FAIL'}  collector window states seen: ${states.join(', ') || '(none)'} (expected minimized only)`);
   console.log(`cover frames written to ${outDir}`);
 } catch (err) {
   failed = true;

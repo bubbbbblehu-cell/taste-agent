@@ -2,16 +2,15 @@ import { useEffect, useMemo, useState } from 'react';
 import { canonicalizeUrl } from '@taste-agent/core';
 import { db, setQueuePaused } from '../storage/db';
 import { kickBookmarkQueue } from '../messages';
+import { folderTitle, type BookmarkLink, type BookmarkNode } from '../collectors/bookmarkTree';
 import { Button, hostOf } from './ui';
-
-type BookmarkNode = Awaited<ReturnType<typeof browser.bookmarks.getTree>>[number];
 
 interface FolderNode {
   id: string;
   title: string;
   depth: number;
   children: FolderNode[];
-  links: { url: string; title: string }[];
+  links: BookmarkLink[];
   totalLinks: number;
 }
 
@@ -19,21 +18,23 @@ interface Candidate {
   url: string;
   title: string;
   canonicalUrl: string;
+  path: string[];
   state: 'new' | 'collected' | 'queued';
 }
 
-function buildFolder(node: BookmarkNode, depth: number): FolderNode {
+function buildFolder(node: BookmarkNode, depth: number, parentPath: string[]): FolderNode {
+  const path = [...parentPath, folderTitle(node)];
   const children: FolderNode[] = [];
-  const links: { url: string; title: string }[] = [];
+  const links: BookmarkLink[] = [];
   for (const child of node.children ?? []) {
-    if (child.url) links.push({ url: child.url, title: child.title });
-    else children.push(buildFolder(child, depth + 1));
+    if (child.url) links.push({ url: child.url, title: child.title, path });
+    else children.push(buildFolder(child, depth + 1, path));
   }
   const totalLinks = links.length + children.reduce((sum, c) => sum + c.totalLinks, 0);
-  return { id: node.id, title: node.title || '未命名文件夹', depth, children, links, totalLinks };
+  return { id: node.id, title: folderTitle(node), depth, children, links, totalLinks };
 }
 
-function collectLinks(folder: FolderNode): { url: string; title: string }[] {
+function collectLinks(folder: FolderNode): BookmarkLink[] {
   return [...folder.links, ...folder.children.flatMap(collectLinks)];
 }
 
@@ -52,7 +53,7 @@ export function BookmarkImportDialog({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     void browser.bookmarks.getTree().then((tree) => {
-      const top = (tree[0]?.children ?? []).filter((n) => !n.url).map((n) => buildFolder(n, 0));
+      const top = (tree[0]?.children ?? []).filter((n) => !n.url).map((n) => buildFolder(n, 0, []));
       setRoots(top);
       setExpanded(new Set(top.map((f) => f.id)));
     });
@@ -83,7 +84,7 @@ export function BookmarkImportDialog({ onClose }: { onClose: () => void }) {
   };
 
   const goReview = async () => {
-    const seen = new Map<string, { url: string; title: string }>();
+    const seen = new Map<string, BookmarkLink>();
     for (const id of selected) {
       const folder = allFolders.get(id);
       if (!folder) continue;
@@ -107,6 +108,7 @@ export function BookmarkImportDialog({ onClose }: { onClose: () => void }) {
           url: link.url,
           title: link.title || hostOf(link.url),
           canonicalUrl,
+          path: link.path,
           state: collectedSet.has(canonicalUrl) ? 'collected' : queuedSet.has(canonicalUrl) ? 'queued' : 'new',
         };
       })
@@ -126,6 +128,8 @@ export function BookmarkImportDialog({ onClose }: { onClose: () => void }) {
         url: c.url,
         canonicalUrl: c.canonicalUrl,
         title: c.title,
+        sourceEntry: 'chrome_bookmark' as const,
+        sourcePath: c.path,
         status: 'queued' as const,
         addedAt: new Date(now + i).toISOString(),
       }))
@@ -233,7 +237,7 @@ export function BookmarkImportDialog({ onClose }: { onClose: () => void }) {
               ? selected.size === 0
                 ? '可多选，子文件夹里的链接也会一起带上。'
                 : `已选 ${selected.size} 个文件夹 · 约 ${selectedLinkCount} 个链接`
-              : '会在一个独立窗口里逐个打开，单线程处理，期间请不要关闭该窗口。'}
+              : '会在后台逐个打开并截图，不会打断你；期间浏览器顶部会出现 Chrome 的调试提示条，采集完自动消失。'}
           </p>
           <div className="flex shrink-0 gap-1">
             {step === 'review' ? (

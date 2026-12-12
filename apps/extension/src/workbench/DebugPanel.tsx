@@ -90,6 +90,8 @@ function buildSamples(): { asset: AssetItem; capsule: TasteCapsule } {
       tokenSummary: { palette: DEBUG_PALETTE, typographyNotes: 'Inter / PingFang SC' },
     },
     compiledPrompts: { ui_code: v2 },
+    promptLanguage: 'en',
+    distilledAssetIds: [DEBUG_ASSET_ID],
     updatedAt: now,
   } satisfies TasteCapsule);
 

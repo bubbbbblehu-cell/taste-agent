@@ -9,7 +9,8 @@ import {
   type ProviderConfig,
   type ProviderId,
 } from '@taste-agent/core';
-import { getModelSettings, saveModelSettings } from '../storage/db';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { AUTO_ANALYZE_KEY, db, getModelSettings, saveModelSettings, setAutoAnalyze } from '../storage/db';
 import { Button } from './ui';
 import { DebugPanel } from './DebugPanel';
 
@@ -129,6 +130,16 @@ function ProviderSection({
           />
         </Field>
 
+        <Field label="单价（可选）">
+          <div className="flex items-center gap-2 text-xs text-muted">
+            <span>输入 $</span>
+            <PriceInput value={value.inputPricePerMTok} onChange={(v) => onChange({ ...value, inputPricePerMTok: v })} />
+            <span className="ml-2">输出 $</span>
+            <PriceInput value={value.outputPricePerMTok} onChange={(v) => onChange({ ...value, outputPricePerMTok: v })} />
+            <span className="ml-1 text-faint">每百万 token，只用来估算费用</span>
+          </div>
+        </Field>
+
         <div className="grid grid-cols-[112px_1fr] items-center gap-4 pt-1">
           <span />
           <div className="flex items-center gap-4">
@@ -148,6 +159,43 @@ function ProviderSection({
           </div>
         </div>
       </div>
+    </section>
+  );
+}
+
+function PriceInput({ value, onChange }: { value?: number; onChange: (value: number | undefined) => void }) {
+  return (
+    <input
+      className={`${inputClass} h-8 w-20 px-2 font-mono text-xs`}
+      inputMode="decimal"
+      placeholder="—"
+      value={value ?? ''}
+      onChange={(e) => {
+        const n = Number(e.target.value);
+        onChange(e.target.value.trim() === '' || !Number.isFinite(n) || n < 0 ? undefined : n);
+      }}
+    />
+  );
+}
+
+function AutoAnalyzeSection() {
+  const enabled = useLiveQuery(async () => (await db.settings.get(AUTO_ANALYZE_KEY))?.value === true, [], false);
+  return (
+    <section className="border-t border-line py-8">
+      <label className="flex max-w-[640px] cursor-pointer items-start justify-between gap-8">
+        <span>
+          <span className="block text-[15px] font-medium tracking-tight">采集完自动解析</span>
+          <span className="mt-1.5 block text-[13px] leading-6 text-muted">
+            打开后，每采集成功一条就自动交给解析模型。关闭时需要在收件箱手动点「解析」，点之前能看到条数和预估用量。
+          </span>
+        </span>
+        <input
+          type="checkbox"
+          className="mt-1 h-4 w-4 shrink-0 accent-[var(--color-ink)]"
+          checked={enabled}
+          onChange={(e) => void setAutoAnalyze(e.target.checked)}
+        />
+      </label>
     </section>
   );
 }
@@ -190,11 +238,13 @@ export function SettingsView() {
       <ProviderSection role="parse" value={settings.parse} onChange={update('parse')} />
       <ProviderSection role="compile" value={settings.compile} onChange={update('compile')} />
 
-      <div className="flex items-center gap-4 border-t border-line pt-6">
-        <Button variant="primary" onClick={save}>保存设置</Button>
+      <div className="flex items-center gap-4 border-t border-line py-6">
+        <Button variant="primary" onClick={save}>保存模型设置</Button>
         {savedAt && <span className="text-xs text-ok">已保存</span>}
         {error && <span className="text-xs text-accent">{error}</span>}
       </div>
+
+      <AutoAnalyzeSection />
 
       <div className="mt-12">
         <DebugPanel />

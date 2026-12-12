@@ -1,71 +1,33 @@
 import { AssetItemSchema, type AssetItem } from '@taste-agent/core';
+import { db, getAutoAnalyze, isQueuePaused, setQueuePaused, type QueueItem } from '../storage/db';
+import { enqueueAnalysis } from '../analysis/jobs';
+import { runAnalysisQueue } from '../analysis/analysisQueue';
 import {
-  db,
-  getCollectorWindowId,
-  isQueuePaused,
-  setCollectorWindowId,
-  setQueuePaused,
-  type QueueItem,
-} from '../storage/db';
-import { compressToWebp, type CompressedImage } from './image';
+  captureViewport,
+  closeCollectorWindow,
+  closeStaleCollectorWindow,
+  CollectorClosedError,
+  ensureCollectorAlive,
+  isCollectorAlive,
+  openCollectorWindow,
+  type CollectorWindow,
+} from './collectorWindow';
 import { extractWebTokens, scrollPageTo, type ExtractedPage } from './extractWebTokens';
 
 const LOAD_TIMEOUT_MS = 12_000;
 const HYDRATION_MS = 1_500;
 const SCROLL_SETTLE_MS = 700;
 const MAX_VIEWPORTS = 3;
-const COLLECTOR_WIDTH = 1280;
-const COLLECTOR_HEIGHT = 860;
-
-interface CollectorWindow {
-  windowId: number;
-  tabId: number;
-}
 
 type Outcome =
   | { kind: 'done'; asset: AssetItem }
   | { kind: 'needs_manual'; reason: string };
-
-class CollectorClosedError extends Error {}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let running = false;
 
 export const QUEUE_ALARM = 'bookmark-queue-watchdog';
-
-async function closeStaleCollectorWindow(): Promise<void> {
-  const stale = await getCollectorWindowId();
-  if (stale === undefined) return;
-  await browser.windows.remove(stale).catch(() => undefined);
-  await setCollectorWindowId(undefined);
-}
-
-async function openCollectorWindow(): Promise<CollectorWindow> {
-  await closeStaleCollectorWindow();
-  // Opened in front on purpose: a covered window is not painted on macOS and cannot be captured.
-  const win = await browser.windows.create({
-    url: 'about:blank',
-    focused: true,
-    type: 'normal',
-    width: COLLECTOR_WIDTH,
-    height: COLLECTOR_HEIGHT,
-  });
-  const tabId = win.tabs?.[0]?.id;
-  if (win.id === undefined || tabId === undefined) {
-    throw new Error('Failed to create collector window');
-  }
-  await setCollectorWindowId(win.id);
-  return { windowId: win.id, tabId };
-}
-
-async function ensureCollectorAlive(collector: CollectorWindow): Promise<void> {
-  try {
-    await browser.tabs.get(collector.tabId);
-  } catch {
-    throw new CollectorClosedError('采集窗口已被关闭');
-  }
-}
 
 async function waitForLoad(tabId: number): Promise<'complete' | 'timeout'> {
   const deadline = Date.now() + LOAD_TIMEOUT_MS;
@@ -103,40 +65,6 @@ async function runInPage<T>(tabId: number, func: (...args: any[]) => T, args: un
   } finally {
     clearTimeout(timer);
   }
-}
-
-const MAX_CAPTURE_RETRIES = 2;
-
-type CaptureResult = { ok: true; frame: CompressedImage } | { ok: false; reason: string };
-
-async function bringCollectorToFront(collector: CollectorWindow): Promise<void> {
-  await browser.windows.update(collector.windowId, { focused: true, state: 'normal' });
-}
-
-/**
- * macOS stops painting a fully covered window, so captureVisibleTab either returns
- * a flat frame or throws "image readback failed". Both mean the collector window
- * was hidden: bring it back to the front and retry.
- */
-async function captureViewport(collector: CollectorWindow): Promise<CaptureResult> {
-  let reason = '';
-  for (let attempt = 0; attempt <= MAX_CAPTURE_RETRIES; attempt++) {
-    if (attempt > 0) {
-      await ensureCollectorAlive(collector);
-      await bringCollectorToFront(collector);
-      await sleep(SCROLL_SETTLE_MS);
-    }
-    try {
-      const dataUrl = await browser.tabs.captureVisibleTab(collector.windowId, { format: 'jpeg', quality: 88 });
-      const frame = await compressToWebp(dataUrl);
-      if (!frame.blank) return { ok: true, frame };
-      reason = '采集窗口未绘制，截图空白';
-    } catch (err) {
-      await ensureCollectorAlive(collector);
-      reason = `截图失败：${err instanceof Error ? err.message : String(err)}`;
-    }
-  }
-  return { ok: false, reason };
 }
 
 /** The first viewport could not be captured even after bringing the collector window forward. */
@@ -180,6 +108,18 @@ async function deleteFrames(assetId: string): Promise<void> {
   await db.blobs.where('key').startsWith(`${assetId}:frame:`).delete();
 }
 
+function sourceFields(
+  item: QueueItem
+): Pick<AssetItem, 'sourcePlatform' | 'sourceEntry' | 'sourcePath' | 'sourceUrl'> {
+  const entry = item.sourceEntry ?? 'chrome_bookmark';
+  return {
+    sourcePlatform: entry === 'chrome_bookmark' ? 'chrome_bookmark' : 'web',
+    sourceEntry: entry,
+    sourcePath: item.sourcePath,
+    sourceUrl: item.url,
+  };
+}
+
 async function collectWebsite(collector: CollectorWindow, item: QueueItem): Promise<Outcome> {
   await ensureCollectorAlive(collector);
   await browser.tabs.update(collector.tabId, { url: item.url });
@@ -218,7 +158,7 @@ async function collectWebsite(collector: CollectorWindow, item: QueueItem): Prom
 
   const asset = AssetItemSchema.parse({
     id: assetId,
-    sourcePlatform: 'chrome_bookmark',
+    ...sourceFields(item),
     mediaType: 'website',
     canonicalUrl: item.canonicalUrl,
     title: page.title || item.title,
@@ -236,7 +176,7 @@ async function recordNeedsManual(item: QueueItem, reason: string): Promise<strin
   await deleteFrames(item.id);
   const asset = AssetItemSchema.parse({
     id: item.id,
-    sourcePlatform: 'chrome_bookmark',
+    ...sourceFields(item),
     mediaType: 'website',
     canonicalUrl: item.canonicalUrl,
     title: item.title || item.url,
@@ -261,9 +201,10 @@ async function nextQueued(): Promise<QueueItem | undefined> {
 }
 
 /**
- * Processes queued bookmarks one at a time (concurrency = 1) inside a dedicated,
- * unfocused collector window. Safe to call repeatedly; only one loop runs.
- * Closing the collector window pauses the queue.
+ * Processes queued websites one at a time (concurrency = 1) inside a dedicated
+ * collector window, minimized when the debugger path works. Safe to call
+ * repeatedly; only one loop runs. Closing the collector window, or dismissing
+ * Chrome's debugging bar, pauses the queue.
  *
  * While work remains, a periodic alarm keeps re-invoking this function so the
  * queue resumes even if Chrome terminates the service worker mid-run.
@@ -272,6 +213,7 @@ export async function runBookmarkQueue(): Promise<void> {
   if (running) return;
   running = true;
   let collector: CollectorWindow | null = null;
+  let analysisQueued = false;
 
   try {
     await db.queue.where('status').equals('running').modify({ status: 'queued' });
@@ -309,6 +251,7 @@ export async function runBookmarkQueue(): Promise<void> {
             assetId: outcome.asset.id,
             finishedAt: new Date().toISOString(),
           });
+          if (await getAutoAnalyze()) analysisQueued = (await enqueueAnalysis([outcome.asset])) > 0 || analysisQueued;
         } else {
           await recordNeedsManual(item, outcome.reason);
         }
@@ -323,21 +266,9 @@ export async function runBookmarkQueue(): Promise<void> {
       }
     }
   } finally {
-    if (collector) {
-      await browser.windows.remove(collector.windowId).catch(() => undefined);
-      await setCollectorWindowId(undefined);
-    }
+    if (collector) await closeCollectorWindow(collector);
     await browser.alarms.clear(QUEUE_ALARM);
     running = false;
-  }
-}
-
-async function isCollectorAlive(collector: CollectorWindow | null): Promise<boolean> {
-  if (!collector) return false;
-  try {
-    await browser.tabs.get(collector.tabId);
-    return true;
-  } catch {
-    return false;
+    if (analysisQueued) void runAnalysisQueue();
   }
 }

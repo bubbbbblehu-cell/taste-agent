@@ -37,7 +37,7 @@ export function QueueBar() {
       <div className="flex items-center justify-between gap-6">
         <div className="min-w-0 text-[13px]">
           <span className="font-medium">
-            {paused ? '采集已暂停' : '正在采集书签'}
+            {paused ? '采集已暂停' : '正在后台采集网站'}
           </span>
           <span className="ml-2 font-mono text-xs tabular-nums text-muted">
             {finished} / {total}
@@ -46,7 +46,7 @@ export function QueueBar() {
             <span className="ml-3 truncate text-muted">{hostOf(current.url)}</span>
           )}
           {paused && (
-            <span className="ml-3 text-muted">关闭采集窗口也会暂停，继续后会从下一个网站接着来。</span>
+            <span className="ml-3 text-muted">关闭采集窗口或 Chrome 顶部的调试提示条都会暂停，继续后从下一个网站接着来。</span>
           )}
         </div>
         <div className="flex shrink-0 items-center gap-1">

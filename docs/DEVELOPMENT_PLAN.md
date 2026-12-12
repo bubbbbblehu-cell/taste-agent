@@ -26,7 +26,7 @@
 - [x] 编写 `src/collectors/extractWebTokens.ts`：提取当前页面真实 DOM Computed Styles（标题/正文字体、背景/文字/强调色 Hex、高频圆角、阴影、最大宽度）。不常驻 content script，由 `chrome.scripting.executeScript` 按需注入，只在被采集的页面里运行
 - [x] 在 `src/collectors/` 中实现视口截图（首屏 + 滚动 1–2 屏）与 WebP 短边 ≤ 768px 压缩落库
 - [x] 在工作台实现「导入 Chrome 书签」弹窗：调用 `chrome.bookmarks.getTree()` 展示文件夹勾选树
-- [x] 实现低并发（concurrency=1）书签队列调度器：在独立采集窗口中逐个打开 → 等渲染稳定 → 截屏 + 抽 CSS → 结束后关闭窗口 → 失败标 `needs_manual`
+- [x] 实现低并发（concurrency=1）书签队列调度器：在最小化的采集窗口中逐个打开（`chrome.debugger` 后台截图，失败回退前台窗口） → 等渲染稳定 → 截屏 + 抽 CSS → 结束后关闭窗口 → 失败标 `needs_manual`
 
 ### 当日验收标准（DoD）
 - 勾选包含 15 个真实设计网站的书签文件夹，全自动跑完采集队列，不卡顿、不崩溃；
@@ -54,12 +54,12 @@
 ## Day 4：多介质审美吸收管道（网站 + 视频 + 噪声过滤）
 
 ### 任务清单
-- [ ] 在 `packages/core/src/providers/` 实现统一多模态调用封装（支持 Gemini / Anthropic / OpenAI / OpenRouter）
-- [ ] 在 `packages/core/src/analyzers/` 编写：
-  - `websiteAnalyzer.ts`（结合多视口图 + 真实 CSS Token + 用户批注输出 `AestheticDNA`）
-  - `videoAnalyzer.ts`（视频抽帧 Storyboard / 降级连拍画面 → 输出含运镜、节奏、调色、字幕风格的 `AestheticDNA`）
-- [ ] 实现后台解析队列（支持失败重试、单条重跑、进度显示）
-- [ ] 落地噪声折叠逻辑：`aestheticScore < 4` 或判定为非审美内容 → 素材 `status` 置为 `noise`，归入「疑似噪音」Tab，不参与胶囊编译
+- [x] 在 `packages/core/src/llm.ts` 实现统一多模态调用封装（支持 Gemini / Anthropic / OpenAI / OpenRouter，JSON 校验纠错、错误分类、退避重试、token 用量）
+- [x] 在 `packages/core/src/analyzer.ts` 编写单条解析：网站结合多视口图 + 真实 CSS Token + 来源路径 + 用户批注输出 `AestheticDNA`；视频按关键帧输出含运镜、节奏、调色、字幕风格的 `videoTraits`，只有封面时标注「精度有限」
+  - [ ] 社媒视频详情页「补抓关键帧」：依赖 Day 3 的社媒采集基建，随里程碑 2 一起做
+- [x] 实现后台解析队列 `apps/extension/src/analysis/`（持久化、并发 2、看门狗续跑、Key 被拒整队暂停、失败可单条重跑、进度与 token 用量显示）；收件箱「解析 N 条」确认框显示预估 token 与费用（设置页可填单价），「采集完自动解析」默认关闭
+- [x] 落地噪声折叠逻辑：`aestheticScore < 4` 或判定为非审美内容 → 素材 `status` 置为 `noise`，归入「疑似噪音」Tab 并显示原因，可一键恢复，不参与智能分组与编译
+- [x] 自检：`pnpm --filter @taste-agent/core verify`（模拟四家服务商）与 `pnpm --filter @taste-agent/extension e2e:m3`（真实 Chrome + 本地模拟模型）
 
 ### 当日验收标准（DoD）
 - 对前两天收集的 30+ 条混合素材全部跑出严格符合 Zod Schema 的 `AestheticDNA` JSON；
@@ -70,12 +70,12 @@
 ## Day 5：审美胶囊（Taste Capsules）工作台 + 多目标 Prompt 编译器
 
 ### 任务清单
-- [ ] 实现 `packages/core/src/cluster/suggestCapsules.ts`：读取收件箱 `AestheticDNA` 摘要，智能推荐 2–5 个隔离的审美胶囊分组
-- [ ] 搭建全屏工作台三栏胶囊详情页：
-  - 左栏：参考素材池（支持增删素材、看原出处与 CSS/帧序列）
-  - 中栏：审美宪法（定位、正向原则 Do's、反偏好禁令 Anti-Patterns），每条支持编辑、删除与 **Pin（锁定）**
-  - 右栏：多目标编译预览（切换 `ui_code` / `video_gen` / `image_gen` / `general`）
-- [ ] 编写 `packages/core/src/compiler/compilePrompt.ts`：强制输出可验证参数与高优先级 Anti-Patterns，保留已 Pin 条款，用 `appendPromptVersion` 记录版本快照（每个 target 最多 10 版），并在右栏实现回滚与版本对比
+- [x] 实现 `packages/core/src/capsules.ts`：`suggestCapsules` 读取 `AestheticDNA` 摘要（来源路径作为线索）推荐 2–5 个胶囊，用户在确认框里调整后创建；`assignToCapsules` 为新解析素材给出「建议归入 ××」
+- [x] 搭建全屏工作台三栏胶囊详情页（`CapsuleDetail.tsx`）：
+  - 左栏：参考素材池（添加 / 移出素材）
+  - 中栏：审美宪法（定位、原则、禁令、Token 摘要），每条支持编辑、删除、新增与 **Pin（锁定）**；提示「N 条新素材尚未提炼」
+  - 右栏：多目标编译（切换 `ui_code` / `video_gen` / `image_gen` / `general`，EN / 中文，单个编译与全部编译）
+- [x] 编写 `packages/core/src/distill.ts`：先提炼审美宪法（锁定条款原样保留），再按目标编译；空泛词与缺失的锁定条款触发一次重写；用 `appendPromptVersion` 记录版本（每个 target 最多 10 版），右栏可手改存新版本、行级 diff 对比与回滚
 
 ### 当日验收标准（DoD）
 - 同时导入“极简产品官网”与“电影感视频”素材时，成功隔离成 2 个独立胶囊且零串味；
