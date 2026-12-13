@@ -474,6 +474,28 @@ try {
   check('compile request: English, DESIGN_TASTE target, CSS tokens, no images', /Write everything in English/.test(compileReq.system) && /DESIGN_TASTE\.md/.test(compileReq.system) && compileReq.text.includes('Observed CSS tokens') && compileReq.images.length === 0);
 
   await evaluate(pageSetValue, '[data-prompt-editor]', `${v1.content}\n- MUST NOT use more than 2 font families`);
+  await click('作品舞台', { exact: true });
+  await waitFor('capsule stage shows collected previews, principles, and hex palette', () => {
+    const stage = document.querySelector('section[aria-labelledby="stage-title"]');
+    return stage?.querySelectorAll('[data-stage-work]').length === 5 &&
+      !!stage.querySelector('img')?.naturalWidth &&
+      stage.innerText.includes('代表原则') &&
+      stage.innerText.includes('已锁定') &&
+      stage.innerText.includes('#E4F222') &&
+      !document.querySelector('[data-prompt-editor]').getClientRects().length;
+  });
+  await screenshot('m3-stage.png');
+  await click('产品站 1', { within: 'section[aria-labelledby="stage-title"]' });
+  await waitFor('stage opens the asset detail', () => {
+    const detail = [...document.querySelectorAll('aside')].find((aside) => aside.querySelector('h2')?.textContent === '产品站 1');
+    return detail?.querySelector('a')?.href === 'https://e2e-1.example/' &&
+      detail.innerText.includes('视口截图') && detail.innerText.includes('我的批注');
+  });
+  await click('关闭', { exact: true });
+  await click('工作台', { exact: true });
+  check('returning from the stage preserves the unsaved prompt draft', await evaluate(() =>
+    document.querySelector('[data-prompt-editor]').value.endsWith('MUST NOT use more than 2 font families')
+  ));
   await click('保存为 v2', { exact: true });
   snap = await waitDb('v2 saved', (s) => capsuleIn(s, product.id).compiledPrompts.ui_code?.version === 2);
   cap = capsuleIn(snap, product.id);
@@ -503,7 +525,53 @@ try {
   await waitFor('language stale hint', bodyHas, ['语言已切换']);
   check('switching to 中文 marks prompts as stale', true);
 
-  // 6. Global request checks.
+  // 6. Both exhibition views link locally calculated traits back to the evidence.
+  console.log('\n— exhibition');
+  const beforeExhibition = requests.length;
+  await click('审美展厅', { exact: true, within: 'aside' });
+  await waitFor('the exhibition shows analyzed works only', bodyHas, ['14 件已解析作品']);
+  await waitFor('typography classifier recognizes Inter as sans-serif', () =>
+    document.querySelector('section[aria-labelledby="exhibition-profile"]')?.innerText.includes('无衬线字体')
+  );
+  await click('布局密度', { within: 'section[aria-labelledby="exhibition-profile"]' });
+  await waitFor('profile evidence', bodyHas, ['14 / 14 件作品出现']);
+  await click('背景用色', { within: 'section[aria-labelledby="exhibition-profile"]' });
+  await evaluate(pageSetValue, 'select[aria-label="同维度特征"]', 'color:浅色中性背景');
+  await waitFor('other observations in the selected dimension sync left and right panels', () => {
+    const panel = document.querySelector('section[aria-labelledby="exhibition-evidence"]');
+    const profile = document.querySelector('section[aria-labelledby="exhibition-profile"]');
+    return panel?.querySelector('h2')?.textContent === '浅色中性背景' &&
+      panel.innerText.includes('3 / 14 件作品出现') &&
+      profile?.innerText.includes('浅色中性背景');
+  });
+  await screenshot('m3-exhibition-profile.png');
+  await evaluate(pageSetValue, 'select[aria-label="素材范围"]', '__assigned__');
+  await waitFor('assigned-capsules scope excludes unassigned assets', bodyHas, ['13 件已解析作品 · 3 个相关胶囊']);
+  await evaluate(pageSetValue, 'select[aria-label="素材范围"]', '');
+  await click('关系图', { exact: true });
+  await waitFor('graph has capsule links', () => !!document.querySelector('section[aria-labelledby="exhibition-graph"] svg path'));
+  await screenshot('m3-exhibition-graph.png');
+  await click('标签', { exact: true, within: 'section[aria-labelledby="exhibition-graph"]' });
+  await waitFor('graph tag filter shows recurring tags', () =>
+    document.querySelector('section[aria-labelledby="exhibition-graph"]')?.innerText.includes('产品官网')
+  );
+  await click('全部', { exact: true, within: 'section[aria-labelledby="exhibition-graph"]' });
+  await evaluate(pageSetValue, 'select[aria-label="素材范围"]', product.id);
+  await waitFor('the graph scopes to one capsule', bodyHas, ['5 件已解析作品 · 1 个相关胶囊']);
+  await click('疏朗布局', { within: 'section[aria-labelledby="exhibition-graph"]' });
+  await click('产品站 5', { within: 'section[aria-labelledby="exhibition-evidence"]' });
+  await waitFor('gallery evidence opens original asset details', () => [...document.querySelectorAll('aside')].some((aside) =>
+    aside.querySelector('h2')?.textContent === '产品站 5' && aside.querySelector('a')?.href === 'https://e2e-9.example/' &&
+    aside.innerText.includes('视口截图') && aside.innerText.includes('我的批注')
+  ));
+  await click('关闭', { exact: true });
+  await click('暗色极简产品官网', { within: 'section[aria-labelledby="exhibition-graph"]' });
+  await click('← 审美展厅', { exact: true });
+  await waitFor('return to the graph without losing scope', (id) =>
+    document.querySelector('select[aria-label="素材范围"]')?.value === id && !!document.querySelector('#exhibition-graph'), [product.id]);
+  check('the exhibition uses existing data without model requests', requests.length === beforeExhibition);
+
+  // 7. Global request checks.
   console.log('\n— requests');
   check('every model request used the configured key', requests.every((r) => r.key === API_KEY));
   check('only analysis requests carried images', requests.every((r) => (r.kind === 'analyze') === r.images.length > 0));

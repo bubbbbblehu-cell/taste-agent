@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   PROMPT_TARGET_LABEL,
@@ -33,6 +33,7 @@ import {
 import { AssetDetail } from './AssetDetail';
 import { AddToCapsuleDialog } from './AddToCapsuleDialog';
 import { AnalyzeDialog } from './AnalyzeDialog';
+import { CapsuleStage } from './CapsuleStage';
 import { MediaSelect } from './CapsulesView';
 import { diffLines } from './diff';
 import { Button, Modal, SectionLabel, Swatch, Thumb, formatUsage, hostOf, inputClass, textareaClass } from './ui';
@@ -593,13 +594,16 @@ function PromptPanel({ capsule }: { capsule: TasteCapsule }) {
 
 // ---------- page ----------
 
-export function CapsuleDetail({ capsuleId, assets, onBack, onOpenSettings }: {
+export function CapsuleDetail({ capsuleId, assets, backLabel = '审美胶囊', onBack, onOpenSettings }: {
   capsuleId: string;
   assets: AssetItem[];
+  backLabel?: string;
   onBack: () => void;
   onOpenSettings: () => void;
 }) {
   const capsule = useLiveQuery(() => db.capsules.get(capsuleId), [capsuleId]);
+  const [stage, setStage] = useState(false);
+  const stageTrigger = useRef<HTMLButtonElement | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const [analyzing, setAnalyzing] = useState<AssetItem | null>(null);
@@ -608,41 +612,68 @@ export function CapsuleDetail({ capsuleId, assets, onBack, onOpenSettings }: {
   const byId = new Map(assets.map((a) => [a.id, a]));
   const members = capsule.assetIds.map((id) => byId.get(id)).filter((a): a is AssetItem => !!a);
 
-  const opened = members.find((asset) => asset.id === openId);
+  const opened = assets.find((asset) => asset.id === openId);
 
   return (
     <>
-      <button type="button" className="mb-6 text-xs text-muted hover:text-ink" onClick={onBack}>
-        ← 审美胶囊
-      </button>
-      <header className="mb-10 flex items-start justify-between gap-8">
-        <div className="min-w-0 flex-1 space-y-2">
-          <BlurField
-            value={capsule.name}
-            className="w-full bg-transparent text-2xl font-semibold tracking-tight outline-none"
-            onSave={(name) => name.trim() && updateCapsuleMeta(capsule.id, { name: name.trim() })}
-          />
-          <BlurField
-            value={capsule.description}
-            placeholder="添加描述：适用场景与核心特征"
-            className="w-full bg-transparent text-[13px] text-muted outline-none placeholder:text-faint"
-            onSave={(description) => updateCapsuleMeta(capsule.id, { description: description.trim() })}
-          />
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <button type="button" className="text-xs text-muted hover:text-ink" onClick={onBack}>← {backLabel}</button>
+        <div role="group" aria-label="胶囊视图" className="flex gap-px rounded-md bg-sunken p-0.5">
+          <Button aria-pressed={!stage} variant="ghost" className="aria-pressed:bg-paper aria-pressed:text-ink" onClick={() => setStage(false)}>工作台</Button>
+          <Button aria-pressed={stage} variant="ghost" className="aria-pressed:bg-paper aria-pressed:text-ink" onClick={() => setStage(true)}>作品舞台</Button>
         </div>
-        <div className="flex shrink-0 items-center gap-3">
-          <MediaSelect value={capsule.primaryMedia} onChange={(primaryMedia) => updateCapsuleMeta(capsule.id, { primaryMedia })} />
-          <Button variant="ghost" onClick={() => setConfirmDelete(true)}>删除胶囊</Button>
-        </div>
-      </header>
+      </div>
+      {stage && (
+        <CapsuleStage
+          capsule={capsule}
+          members={members}
+          onOpen={(id, trigger) => {
+            stageTrigger.current = trigger;
+            setOpenId(id);
+          }}
+          onOpenWorkbench={() => setStage(false)}
+        />
+      )}
+      <div hidden={stage}>
+        <header className="mb-10 flex items-start justify-between gap-8">
+          <div className="min-w-0 flex-1 space-y-2">
+            <BlurField
+              value={capsule.name}
+              className="w-full bg-transparent text-2xl font-semibold tracking-tight outline-none"
+              onSave={(name) => name.trim() && updateCapsuleMeta(capsule.id, { name: name.trim() })}
+            />
+            <BlurField
+              value={capsule.description}
+              placeholder="添加描述：适用场景与核心特征"
+              className="w-full bg-transparent text-[13px] text-muted outline-none placeholder:text-faint"
+              onSave={(description) => updateCapsuleMeta(capsule.id, { description: description.trim() })}
+            />
+          </div>
+          <div className="flex shrink-0 items-center gap-3">
+            <MediaSelect value={capsule.primaryMedia} onChange={(primaryMedia) => updateCapsuleMeta(capsule.id, { primaryMedia })} />
+            <Button variant="ghost" onClick={() => setConfirmDelete(true)}>删除胶囊</Button>
+          </div>
+        </header>
 
-      <div className="grid grid-cols-[200px_minmax(0,1fr)_minmax(0,1.1fr)] gap-10">
-        <AssetPool capsule={capsule} members={members} assets={assets} onOpen={setOpenId} />
-        <ConstitutionPanel capsule={capsule} members={members} />
-        <PromptPanel key={capsule.id} capsule={capsule} />
+        <div className="grid grid-cols-[200px_minmax(0,1fr)_minmax(0,1.1fr)] gap-10">
+          <AssetPool capsule={capsule} members={members} assets={assets} onOpen={setOpenId} />
+          <ConstitutionPanel capsule={capsule} members={members} />
+          <PromptPanel key={capsule.id} capsule={capsule} />
+        </div>
       </div>
 
       {opened && (
-        <AssetDetail asset={opened} onClose={() => setOpenId(null)} onAnalyze={setAnalyzing} onAddToCapsule={setAdding} />
+        <AssetDetail
+          asset={opened}
+          previewFirst={stage}
+          onClose={() => {
+            setOpenId(null);
+            if (stageTrigger.current?.isConnected) stageTrigger.current.focus();
+            stageTrigger.current = null;
+          }}
+          onAnalyze={setAnalyzing}
+          onAddToCapsule={setAdding}
+        />
       )}
       {analyzing && <AnalyzeDialog assets={[analyzing]} onClose={() => setAnalyzing(null)} onOpenSettings={onOpenSettings} />}
       {adding && <AddToCapsuleDialog assets={[adding]} onClose={() => setAdding(null)} />}

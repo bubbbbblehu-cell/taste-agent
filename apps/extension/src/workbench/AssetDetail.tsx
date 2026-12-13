@@ -102,11 +102,13 @@ function NoteEditor({ asset }: { asset: AssetItem }) {
 
 export function AssetDetail({
   asset,
+  previewFirst = false,
   onClose,
   onAnalyze,
   onAddToCapsule,
 }: {
   asset: AssetItem;
+  previewFirst?: boolean;
   onClose: () => void;
   onAnalyze: (asset: AssetItem) => void;
   onAddToCapsule: (asset: AssetItem) => void;
@@ -122,6 +124,17 @@ export function AssetDetail({
   const dna = asset.dna;
   const meta = asset.analysis;
   const inQueue = job?.status === 'queued' || job?.status === 'running';
+  const screenshots = frames.length > 0 && (
+    <section className="mt-10">
+      <SectionLabel>{asset.mediaType === 'image' ? '本地图片' : '视口截图'}</SectionLabel>
+      <div className="space-y-6">
+        {frames.map((key, i) => (
+          <Frame key={key} blobKey={key} label={`${asset.mediaType === 'image' ? '图片' : '画面'} ${i + 1}`} />
+        ))}
+      </div>
+    </section>
+  );
+  const notes = <NoteEditor key={asset.id} asset={asset} />;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -146,7 +159,7 @@ export function AssetDetail({
             </a>}
             <div className="mt-1 text-xs text-faint">来源：{formatSourcePath(asset)}</div>
           </div>
-          <Button variant="ghost" onClick={onClose}>关闭</Button>
+          <Button autoFocus={previewFirst} variant="ghost" onClick={onClose}>关闭</Button>
         </div>
 
         {asset.status === 'needs_manual' && (
@@ -194,6 +207,8 @@ export function AssetDetail({
             </span>
           ))}
         </section>
+
+        {previewFirst && <>{screenshots}{notes}</>}
 
         {dna && (
           <section className="mt-10">
@@ -260,18 +275,7 @@ export function AssetDetail({
           </section>
         )}
 
-        <NoteEditor key={asset.id} asset={asset} />
-
-        {frames.length > 0 && (
-          <section className="mt-10">
-            <SectionLabel>{asset.mediaType === 'image' ? '本地图片' : '视口截图'}</SectionLabel>
-            <div className="space-y-6">
-              {frames.map((key, i) => (
-                <Frame key={key} blobKey={key} label={`${asset.mediaType === 'image' ? '图片' : '画面'} ${i + 1}`} />
-              ))}
-            </div>
-          </section>
-        )}
+        {!previewFirst && <>{notes}{screenshots}</>}
 
         {tokens && (
           <section className="mt-10">
