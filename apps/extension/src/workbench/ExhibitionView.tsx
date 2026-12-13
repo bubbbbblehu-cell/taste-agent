@@ -5,7 +5,8 @@ import { db } from '../storage/db';
 import { AddToCapsuleDialog } from './AddToCapsuleDialog';
 import { AnalyzeDialog } from './AnalyzeDialog';
 import { AssetDetail } from './AssetDetail';
-import { PreferenceGraph, PreferenceProfile, topGraphSignals } from './ExhibitionCharts';
+import { PreferenceProfile } from './ExhibitionCharts';
+import { KnowledgeGraph, type KnowledgeNode } from './KnowledgeGraph';
 import {
   SCOPE_ALL,
   SCOPE_ASSIGNED_CAPSULES,
@@ -14,13 +15,14 @@ import {
   evidenceDetailFor,
   sharedEvidence,
   type ExhibitionData,
-  type GraphSignalFilter,
   type TasteSignal,
 } from './exhibitionData';
 import { Button, Swatch, Thumb, hostOf } from './ui';
 
 const EVIDENCE_PAGE = 5;
 const noteCount = (asset: AssetItem) => Number(!!(asset.userNote?.likes?.trim() || asset.userNote?.dislikes?.trim()));
+const evidenceClass = 'min-w-0 rounded-md border border-line bg-sunken/55 p-5 sm:p-6';
+type OpenAsset = (id: string, trigger: HTMLButtonElement) => void;
 
 function EvidencePanel({
   data,
@@ -34,7 +36,7 @@ function EvidencePanel({
   signal: TasteSignal;
   alternatives: TasteSignal[];
   onSelect: (id: string) => void;
-  onOpenAsset: (id: string, trigger: HTMLButtonElement) => void;
+  onOpenAsset: OpenAsset;
   onOpenCapsule: (id: string) => void;
 }) {
   const [limit, setLimit] = useState(EVIDENCE_PAGE);
@@ -49,7 +51,7 @@ function EvidencePanel({
   return (
     <section
       aria-labelledby="exhibition-evidence"
-      className="min-w-0 rounded-md border border-line bg-sunken/55 p-5 sm:p-6"
+      className={evidenceClass}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs font-medium text-accent">{dimension}</p>
@@ -161,6 +163,72 @@ function EvidencePanel({
   );
 }
 
+function GraphEvidence({ data, node, onExplore, onOpenAsset, onOpenCapsule }: {
+  data: ExhibitionData;
+  node: KnowledgeNode;
+  onExplore: (id: string) => void;
+  onOpenAsset: OpenAsset;
+  onOpenCapsule: (id: string) => void;
+}) {
+  if (node.kind === 'preference') {
+    return (
+      <EvidencePanel
+        data={data}
+        signal={node.signal}
+        alternatives={[]}
+        onSelect={onExplore}
+        onOpenCapsule={(id) => onExplore(`group:capsule:${id}`)}
+        onOpenAsset={(id) => onExplore(`work:${id}`)}
+      />
+    );
+  }
+
+  if (node.kind === 'group') {
+    const { capsuleId, assetIds } = node.group;
+    const works = data.analyzed.filter((asset) => assetIds.has(asset.id));
+    return (
+      <section aria-labelledby="exhibition-evidence" className={evidenceClass}>
+        <p className="text-xs font-medium text-muted">{capsuleId ? '审美胶囊' : '素材归属'}</p>
+        <h2 id="exhibition-evidence" className="mt-2 break-words text-2xl font-semibold tracking-tight">{node.label}</h2>
+        <p className="mt-2 text-xs text-muted">{works.length} 件已解析作品</p>
+        <ul className="mt-5 grid grid-cols-3 gap-2">
+          {works.slice(0, 3).map((asset) => (
+            <li key={asset.id} className="min-w-0">
+              <button type="button" onClick={() => onExplore(`work:${asset.id}`)} className="w-full text-left hover:underline">
+                <Thumb blobKey={asset.localMedia.coverBlobKey ?? asset.localMedia.frameBlobKeys?.[0]} className="aspect-[16/10]" />
+                <span className="mt-1.5 block truncate text-xs">{asset.title}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        {capsuleId && <Button className="mt-5" onClick={() => onOpenCapsule(capsuleId)}>打开胶囊工作台</Button>}
+      </section>
+    );
+  }
+
+  const { asset } = node;
+  const source = asset.sourceUrl ?? asset.canonicalUrl;
+  const likes = asset.userNote?.likes?.trim();
+  const dislikes = asset.userNote?.dislikes?.trim();
+  return (
+    <section aria-labelledby="exhibition-evidence" className={evidenceClass}>
+      <p className="text-xs font-medium text-muted">{asset.mediaType === 'image' ? '图片作品' : '网站作品'}</p>
+      <h2 id="exhibition-evidence" className="mt-2 break-words text-2xl font-semibold tracking-tight">{asset.title}</h2>
+      {/^https?:\/\//i.test(source) && (
+        <a href={source} target="_blank" rel="noreferrer" className="mt-2 inline-block max-w-full truncate text-xs text-muted underline underline-offset-4">
+          {hostOf(source)} ↗
+        </a>
+      )}
+      <Thumb blobKey={asset.localMedia.coverBlobKey ?? asset.localMedia.frameBlobKeys?.[0]} className="mt-5 aspect-[16/10]" />
+      <p className="mt-5 text-xs font-medium text-muted">我的批注</p>
+      {likes && <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6">喜欢 · {likes}</p>}
+      {dislikes && <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6">避开 · {dislikes}</p>}
+      {!likes && !dislikes && <p className="mt-2 text-sm text-muted">暂无批注</p>}
+      <Button className="mt-5" onClick={(event) => onOpenAsset(asset.id, event.currentTarget)}>查看原始截图与详情</Button>
+    </section>
+  );
+}
+
 export function ExhibitionView({
   assets,
   onOpenInbox,
@@ -175,8 +243,8 @@ export function ExhibitionView({
   const capsules = useLiveQuery(() => db.capsules.orderBy('updatedAt').reverse().toArray(), [], []);
   const [scopeId, setScopeId] = useState(SCOPE_ALL);
   const [mode, setMode] = useState<'profile' | 'graph'>('profile');
-  const [graphFilter, setGraphFilter] = useState<GraphSignalFilter>('all');
   const [selectedId, setSelectedId] = useState('');
+  const [trail, setTrail] = useState<string[]>([]);
   const [openId, setOpenId] = useState<string>();
   const [analyzing, setAnalyzing] = useState<AssetItem>();
   const [adding, setAdding] = useState<AssetItem>();
@@ -193,15 +261,16 @@ export function ExhibitionView({
     () => buildExhibition(assets, capsules, effectiveScopeId),
     [assets, capsules, effectiveScopeId]
   );
-  const graphSignals = topGraphSignals(data.signals, graphFilter);
-  const visibleSignals =
-    mode === 'graph' ? graphSignals : data.signals.filter((signal) => signal.dimension !== 'tag');
+  const visibleSignals = data.signals.filter((signal) => signal.dimension !== 'tag');
   const selected =
     visibleSignals.find((signal) => signal.id === selectedId) ??
-    (mode === 'graph' ? graphSignals[0] : data.axes.find((axis) => axis.signal)?.signal);
+    data.axes.find((axis) => axis.signal)?.signal;
   const opened = assets.find((asset) => asset.id === openId);
   const controlClass = 'aria-pressed:bg-paper aria-pressed:text-ink';
-  const showTwoColumns = mode === 'profile' || graphSignals.length > 0;
+  const showAsset: OpenAsset = (id, element) => {
+    trigger.current = element;
+    setOpenId(id);
+  };
 
   const emptyHeading =
     effectiveScopeId === SCOPE_ASSIGNED_CAPSULES
@@ -226,7 +295,10 @@ export function ExhibitionView({
             aria-label="素材范围"
             className="h-9 max-w-[220px] rounded-md border border-line bg-paper px-3 text-[13px] outline-none focus:border-ink/40"
             value={effectiveScopeId}
-            onChange={(event) => setScopeId(event.target.value)}
+            onChange={(event) => {
+              setScopeId(event.target.value);
+              setTrail([]);
+            }}
           >
             <option value={SCOPE_ALL}>全部收藏</option>
             {capsules.length > 0 && <option value={SCOPE_ASSIGNED_CAPSULES}>全部已归入胶囊</option>}
@@ -251,7 +323,7 @@ export function ExhibitionView({
               aria-pressed={mode === 'graph'}
               onClick={() => setMode('graph')}
             >
-              关系图
+              知识图谱
             </Button>
           </div>
         </div>
@@ -267,54 +339,41 @@ export function ExhibitionView({
         </section>
       ) : (
         <>
-          <div
-            className={
-              showTwoColumns
-                ? 'grid items-start gap-7 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]'
-                : 'block'
-            }
-          >
-            {mode === 'profile' ? (
+          {mode === 'profile' ? (
+            <div className="grid items-start gap-7 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
               <PreferenceProfile
                 axes={data.axes}
                 totalAnalyzed={data.analyzed.length}
                 selected={selected}
                 onSelect={setSelectedId}
               />
-            ) : (
-              <PreferenceGraph
-                data={data}
-                signals={graphSignals}
-                filter={graphFilter}
-                onFilterChange={setGraphFilter}
-                selected={selected}
-                onSelect={setSelectedId}
-                onOpenCapsule={onOpenCapsule}
-              />
-            )}
-            {selected && showTwoColumns && (
-              <EvidencePanel
-                key={`${effectiveScopeId}:${selected.id}`}
-                data={data}
-                signal={selected}
-                alternatives={
-                  mode === 'profile'
-                    ? visibleSignals.filter((signal) => signal.dimension === selected.dimension)
-                    : []
-                }
-                onSelect={setSelectedId}
-                onOpenCapsule={onOpenCapsule}
-                onOpenAsset={(id, element) => {
-                  trigger.current = element;
-                  setOpenId(id);
-                }}
-              />
-            )}
-          </div>
+              {selected && (
+                <EvidencePanel
+                  key={`${effectiveScopeId}:${selected.id}`}
+                  data={data}
+                  signal={selected}
+                  alternatives={visibleSignals.filter((signal) => signal.dimension === selected.dimension)}
+                  onSelect={setSelectedId}
+                  onOpenCapsule={onOpenCapsule}
+                  onOpenAsset={showAsset}
+                />
+              )}
+            </div>
+          ) : (
+            <KnowledgeGraph
+              data={data}
+              startSignal={selectedId ? selected : undefined}
+              trail={trail}
+              onTrail={setTrail}
+              renderFocus={(node, explore) => (
+                <GraphEvidence key={node.id} data={data} node={node} onExplore={explore} onOpenAsset={showAsset} onOpenCapsule={onOpenCapsule} />
+              )}
+            />
+          )}
           <p className="mt-8 border-t border-line pt-4 text-xs leading-5 text-muted">
             {mode === 'profile'
               ? '每个维度默认显示最常见的观察特征，可在右侧切换同维度其他特征。百分比为当前范围内去重后的作品占比。'
-              : '同一件作品可以连接多个胶囊，特征数量按作品去重，不重复计数。'}
+              : '连线来自已解析的作品特征和胶囊归属。每项偏好的作品数量已去重。'}
           </p>
         </>
       )}

@@ -59,8 +59,17 @@ export async function readRenderedPost(adapter: PlatformAdapter): Promise<Harves
   if (pageUrl.pathname.startsWith('/reel') || scope.querySelector('video, [class*="video-player"]')) {
     throw new Error('本轮收录支持图文帖');
   }
-  const media = [...scope.querySelectorAll<HTMLImageElement>('img')]
-    .filter((image) => image.complete && image.naturalWidth >= 160 && image.naturalHeight >= 120 && isOnScreen(image))
+  const isAvatarOrChrome = (image: HTMLImageElement) =>
+    !!image.closest('.avatar, [class*="avatar"], .author-wrapper, .author-container, .comments-container, .comment-item, .interaction-container, header') ||
+    /avatar|emoji|icon/i.test(image.currentSrc || image.src || '');
+  const preferredPool = adapter.platform === 'xiaohongshu'
+    ? [...scope.querySelectorAll<HTMLImageElement>(
+        '.media-container img, .swiper-slide:not(.swiper-slide-duplicate) img, .note-slider-img img, .slider-container img, .img-container img'
+      )]
+    : [];
+  const candidatePool = preferredPool.length > 0 ? preferredPool : [...scope.querySelectorAll<HTMLImageElement>('img')];
+  const media = candidatePool
+    .filter((image) => !isAvatarOrChrome(image) && image.complete && image.naturalWidth >= 160 && image.naturalHeight >= 120 && isOnScreen(image))
     .sort((a, b) => (b.width * b.height) - (a.width * a.height))[0];
   if (!media) throw new Error('没有找到可见图片');
   const text = cleanText((scope.querySelector('#detail-desc, [data-testid="post-comment-root"]') as HTMLElement | null)?.innerText

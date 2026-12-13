@@ -85,6 +85,17 @@ function runHarvest(adapter: PlatformAdapter): void {
     let idleScrolls = 0;
     let hasScrolled = false;
     const seen = new Set<string>();
+
+    if (adapter.ensureCollectionReady && adapter.isCollectionReady && !adapter.isCollectionReady(document)) {
+      const switched = await adapter.ensureCollectionReady(document);
+      if (switched) {
+        const waitCards = Date.now() + 2_000;
+        while (Date.now() < waitCards && adapter.extract(document).length === 0) {
+          await sleep(200);
+        }
+      }
+    }
+
     while (await waitUntilVisible()) {
       const blocked = adapter.blockedReason(document, new URL(location.href));
       if (blocked) return finish('blocked', blocked);

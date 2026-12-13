@@ -13,7 +13,6 @@ export const dimensions = [
 ] as const;
 
 export type DimensionId = typeof dimensions[number]['id'];
-export type GraphSignalFilter = 'all' | 'dimensions' | 'tags';
 export type ExhibitionAsset = AssetItem & { dna: NonNullable<AssetItem['dna']> };
 
 export interface TasteSignal {

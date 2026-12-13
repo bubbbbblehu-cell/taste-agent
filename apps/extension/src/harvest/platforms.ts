@@ -1,6 +1,10 @@
 import { detectSocialPlatform, type SocialPlatform } from '@taste-agent/core';
 
-interface PlatformPage {
+export interface PlatformPage {
+  /** Entry URL opened when launching a social harvest from the workbench. */
+  entryUrl: string;
+  /** Short action label for the collection destination (e.g. 「收藏」页). */
+  collectionLabel: string;
   /** Where the user should go, shown in the side panel. */
   hint: string;
   isCollectionPage(url: URL): boolean;
@@ -10,23 +14,34 @@ interface PlatformPage {
 
 export const PLATFORM_PAGES: Record<SocialPlatform, PlatformPage> = {
   instagram: {
+    entryUrl: 'https://www.instagram.com/',
+    collectionLabel: '「已保存」页',
     hint: '个人主页的「已保存」页面，打开「所有帖子」或一个收藏夹',
     isCollectionPage: (url) => /^\/[^/]+\/saved(\/|$)/.test(url.pathname),
     script: '/content-scripts/harvest-instagram.js',
   },
   x: {
+    entryUrl: 'https://x.com/i/bookmarks',
+    collectionLabel: '「书签」页',
     hint: '「书签」页面（x.com/i/bookmarks）',
     isCollectionPage: (url) => /^\/i\/bookmarks(?:\/|$)/.test(url.pathname),
     script: '/content-scripts/harvest-x.js',
   },
   xiaohongshu: {
-    hint: '网页版个人主页，并切换到「收藏」标签',
+    entryUrl: 'https://www.xiaohongshu.com/explore',
+    collectionLabel: '「收藏」页',
+    hint: '网页版个人主页的「收藏」标签',
     isCollectionPage: (url) => url.pathname.startsWith('/user/profile/'),
     script: '/content-scripts/harvest-xiaohongshu.js',
   },
 };
 
 export function collectionPlatform(url: string): SocialPlatform | null {
-  const platform = detectSocialPlatform(url);
-  return platform && PLATFORM_PAGES[platform].isCollectionPage(new URL(url)) ? platform : null;
+  try {
+    const parsed = new URL(url);
+    const platform = detectSocialPlatform(url);
+    return platform && PLATFORM_PAGES[platform].isCollectionPage(parsed) ? platform : null;
+  } catch {
+    return null;
+  }
 }

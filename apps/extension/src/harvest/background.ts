@@ -8,12 +8,18 @@ import {
   type HarvestCommand,
   type HarvestEntry,
   type HarvestPageMessage,
+  type SocialPlatform,
 } from '@taste-agent/core';
 import { getActivePage, localizeRenderedImage, type CurrentPage } from '../collectors/activeTab';
 import { enqueueLinks, type QueueLink } from '../collectors/queueEntries';
 import { mediaRecord, saveCapture } from '../collectors/saveAsset';
 import { runBookmarkQueue } from '../collectors/bookmarkQueue';
 import { db } from '../storage/db';
+import {
+  navigateInstagramToSaved,
+  navigateXiaohongshuToCollections,
+  type NavigateCollectionResult,
+} from './navigateToCollection';
 import { collectionPlatform, PLATFORM_PAGES } from './platforms';
 import { HARVEST_STATE_KEY, type BackgroundToHarvest, type HarvestState, type ItemResult } from './types';
 
@@ -209,7 +215,54 @@ export function connectHarvest(port: Port): void {
   });
 }
 
-export async function handleHarvestCommand(command: HarvestCommand): Promise<void> {
+export async function openSocialPlatformTab(platform: SocialPlatform, windowId?: number): Promise<void> {
+  const tabs = await browser.tabs.query(windowId !== undefined ? { windowId } : {});
+  const matches = tabs.filter((tab) => tab.id !== undefined && tab.url && detectSocialPlatform(tab.url) === platform);
+  const preferred = matches.find((tab) => tab.url && collectionPlatform(tab.url) === platform) ?? matches[0];
+  if (preferred?.id !== undefined) {
+    await browser.tabs.update(preferred.id, { active: true });
+    if (preferred.windowId !== undefined) {
+      await browser.windows.update(preferred.windowId, { focused: true }).catch(() => undefined);
+    }
+    return;
+  }
+  await browser.tabs.create({
+    url: PLATFORM_PAGES[platform].entryUrl,
+    active: true,
+    ...(windowId !== undefined ? { windowId } : {}),
+  });
+}
+
+async function navigateToCollection(): Promise<{ message: string }> {
+  const page = await getActivePage();
+  const platform = page && detectSocialPlatform(page.url);
+  if (!page || !platform) throw new Error('请先打开小红书、X 或 Instagram 页面');
+
+  if (platform === 'x') {
+    if (collectionPlatform(page.url) === 'x') return { message: '已在 X「书签」页' };
+    await browser.tabs.update(page.tabId, { url: PLATFORM_PAGES.x.entryUrl });
+    return { message: '正在打开 X「书签」页…' };
+  }
+
+  const func = platform === 'xiaohongshu' ? navigateXiaohongshuToCollections : navigateInstagramToSaved;
+  const [injected] = await browser.scripting.executeScript({
+    target: { tabId: page.tabId },
+    func,
+    injectImmediately: true,
+  });
+  const result = injected?.result as NavigateCollectionResult | undefined;
+  if (!result) throw new Error('未能读取当前页面，请刷新后重试');
+  if (result.targetUrl) {
+    await browser.tabs.update(page.tabId, { url: result.targetUrl });
+  }
+  if (!result.ok) throw new Error(result.message);
+  return { message: result.message };
+}
+
+export async function handleHarvestCommand(command: HarvestCommand): Promise<{ message?: string } | void> {
+  if (command.type === 'harvest:navigate') {
+    return navigateToCollection();
+  }
   if (command.type === 'harvest:start') {
     if (active) throw new Error('已有一个收割任务');
     const page = await getActivePage();

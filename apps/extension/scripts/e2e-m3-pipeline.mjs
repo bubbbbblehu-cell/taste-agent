@@ -548,27 +548,38 @@ try {
   await evaluate(pageSetValue, 'select[aria-label="素材范围"]', '__assigned__');
   await waitFor('assigned-capsules scope excludes unassigned assets', bodyHas, ['13 件已解析作品 · 3 个相关胶囊']);
   await evaluate(pageSetValue, 'select[aria-label="素材范围"]', '');
-  await click('关系图', { exact: true });
-  await waitFor('graph has capsule links', () => !!document.querySelector('section[aria-labelledby="exhibition-graph"] svg path'));
+  await click('知识图谱', { exact: true });
+  await waitFor('knowledge graph has local connections', () => !!document.querySelector('section[aria-labelledby="exhibition-graph"] svg path'));
   await screenshot('m3-exhibition-graph.png');
-  await click('标签', { exact: true, within: 'section[aria-labelledby="exhibition-graph"]' });
-  await waitFor('graph tag filter shows recurring tags', () =>
-    document.querySelector('section[aria-labelledby="exhibition-graph"]')?.innerText.includes('产品官网')
-  );
-  await click('全部', { exact: true, within: 'section[aria-labelledby="exhibition-graph"]' });
+  await evaluate(pageSetValue, 'select[aria-label="从偏好出发"]', 'preference:tag:产品官网');
+  await waitFor('an existing asset tag is a valid graph entry', () => document.querySelector('[data-graph-focus="preference"]')?.innerText.includes('产品官网'));
   await evaluate(pageSetValue, 'select[aria-label="素材范围"]', product.id);
   await waitFor('the graph scopes to one capsule', bodyHas, ['5 件已解析作品 · 1 个相关胶囊']);
-  await click('疏朗布局', { within: 'section[aria-labelledby="exhibition-graph"]' });
-  await click('产品站 5', { within: 'section[aria-labelledby="exhibition-evidence"]' });
+  await evaluate(pageSetValue, 'select[aria-label="从偏好出发"]', 'preference:density:疏朗布局');
+  await click('暗色极简产品官网', { within: 'section[aria-labelledby="exhibition-graph"]' });
+  await waitFor('a capsule node reveals its supporting works and preferences', () =>
+    document.querySelector('[data-graph-focus="group"]')?.innerText.includes('暗色极简产品官网') &&
+    !!document.querySelector('ul[aria-label="胶囊内的偏好"] button') &&
+    !!document.querySelector('button[aria-label="展开作品 产品站 5"]')
+  );
+  await click('产品站 5', { within: 'section[aria-labelledby="exhibition-graph"]' });
+  await waitFor('a work node reveals its capsule and observed preferences', () =>
+    document.querySelector('[data-graph-focus="work"]')?.innerText.includes('产品站 5') &&
+    !!document.querySelector('ul[aria-label="作品所在的胶囊"] button') &&
+    !!document.querySelector('ul[aria-label="从作品中观察到的偏好"] button')
+  );
+  await click('查看原始截图与详情', { exact: true, within: 'section[aria-labelledby="exhibition-evidence"]' });
   await waitFor('gallery evidence opens original asset details', () => [...document.querySelectorAll('aside')].some((aside) =>
     aside.querySelector('h2')?.textContent === '产品站 5' && aside.querySelector('a')?.href === 'https://e2e-9.example/' &&
     aside.innerText.includes('视口截图') && aside.innerText.includes('我的批注')
   ));
   await click('关闭', { exact: true });
-  await click('暗色极简产品官网', { within: 'section[aria-labelledby="exhibition-graph"]' });
+  await click('暗色极简产品官网', { exact: true, within: 'nav[aria-label="图谱浏览路径"]' });
+  await click('打开胶囊工作台', { exact: true, within: 'section[aria-labelledby="exhibition-evidence"]' });
   await click('← 审美展厅', { exact: true });
   await waitFor('return to the graph without losing scope', (id) =>
-    document.querySelector('select[aria-label="素材范围"]')?.value === id && !!document.querySelector('#exhibition-graph'), [product.id]);
+    document.querySelector('select[aria-label="素材范围"]')?.value === id &&
+    document.querySelector('[data-graph-focus="group"]')?.innerText.includes('暗色极简产品官网'), [product.id]);
   check('the exhibition uses existing data without model requests', requests.length === beforeExhibition);
 
   // 7. Global request checks.

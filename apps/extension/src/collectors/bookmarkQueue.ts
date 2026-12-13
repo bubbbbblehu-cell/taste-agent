@@ -1,6 +1,15 @@
-import { AssetItemSchema, canonicalizeUrl, detectSocialPlatform, type AssetItem } from '@taste-agent/core';
+import {
+  AssetItemSchema,
+  SOCIAL_PLATFORM_LABEL,
+  canonicalPostUrl,
+  canonicalizeUrl,
+  detectSocialPlatform,
+  parseSocialPostUrl,
+  type AssetItem,
+} from '@taste-agent/core';
 import { db, getAutoAnalyze, isQueuePaused, setQueuePaused, type QueueItem } from '../storage/db';
 import { downloadImage, readMediaDocument } from './activeTab';
+import { cropImageBlobToRect, extractSocialPostInPage } from './extractSocialPost';
 import { mediaRecord } from './saveAsset';
 import { enqueueAnalysis } from '../analysis/jobs';
 import { runAnalysisQueue } from '../analysis/analysisQueue';
@@ -156,9 +165,95 @@ async function collectWebsite(collector: CollectorWindow, item: QueueItem): Prom
   if (!tab.url || !/^https?:/i.test(tab.url)) {
     return { kind: 'needs_manual', reason: load === 'timeout' ? '加载超时' : '页面加载失败' };
   }
-  if ((item.sourceEntry === 'paste' || item.sourceEntry === 'x' || item.sourceEntry === 'instagram'
-    || item.sourceEntry === 'xiaohongshu') && detectSocialPlatform(tab.url)) {
-    return { kind: 'skipped', reason: '社媒帖子请在已登录的标签页收录' };
+  const socialPlatform = detectSocialPlatform(tab.url);
+  if (socialPlatform) {
+    // Never capture a social platform's own web UI shell or CSS tokens as a "website".
+    await waitForContent(collector.tabId);
+    const extracted = await runInPage(collector.tabId, extractSocialPostInPage, [socialPlatform]).catch(() => undefined);
+    if (!extracted) {
+      return { kind: 'needs_manual', reason: `未能读取${SOCIAL_PLATFORM_LABEL[socialPlatform]}帖子，请在已登录标签页收录` };
+    }
+    if (extracted.blocked) return { kind: 'needs_manual', reason: extracted.blocked };
+    if (extracted.isVideo) return { kind: 'skipped', reason: '本轮支持网站和静态图片，暂不采集视频' };
+    if (extracted.images.length === 0) {
+      return {
+        kind: 'needs_manual',
+        reason: `未提取到${SOCIAL_PLATFORM_LABEL[socialPlatform]}帖子内的图片，请在已登录标签页用右键或侧边栏收录`,
+      };
+    }
+
+    const assetId = item.id;
+    await deleteFrames(assetId);
+    const frameKeys: string[] = [];
+    for (const candidate of extracted.images) {
+      if (!candidate.url) continue;
+      const downloaded = await downloadImage(candidate.url).catch(() => undefined);
+      if (!downloaded) continue;
+      const key = `${assetId}:frame:${frameKeys.length}`;
+      await db.blobs.put({
+        key,
+        mimeType: 'image/webp',
+        blob: downloaded.blob,
+        width: downloaded.width,
+        height: downloaded.height,
+        createdAt: new Date().toISOString(),
+      });
+      frameKeys.push(key);
+    }
+
+    if (frameKeys.length === 0) {
+      const visibleCandidate = extracted.images.find((c) => c.rect);
+      if (visibleCandidate?.rect) {
+        const shot = await captureViewport(collector);
+        if (shot.ok) {
+          try {
+            const cropped = await cropImageBlobToRect(shot.frame.blob, visibleCandidate.rect, extracted.viewport);
+            const key = `${assetId}:frame:0`;
+            await db.blobs.put({
+              key,
+              mimeType: 'image/webp',
+              blob: cropped.blob,
+              width: cropped.width,
+              height: cropped.height,
+              createdAt: new Date().toISOString(),
+            });
+            frameKeys.push(key);
+          } catch {
+            // fall through to needs_manual below
+          }
+        }
+      }
+    }
+
+    if (frameKeys.length === 0) {
+      await deleteFrames(assetId);
+      return {
+        kind: 'needs_manual',
+        reason: `无法保存${SOCIAL_PLATFORM_LABEL[socialPlatform]}帖子内的图片，请在已登录标签页用右键收录图片`,
+      };
+    }
+
+    const post = parseSocialPostUrl(tab.url);
+    const postCanonical = post ? canonicalPostUrl(post.platform, post.postId) : null;
+    const entry = item.sourceEntry ?? 'chrome_bookmark';
+    const asset = AssetItemSchema.parse({
+      id: assetId,
+      sourcePlatform: socialPlatform,
+      sourceEntry: entry,
+      sourcePath: item.sourcePath,
+      sourceUrl: tab.url,
+      postId: post?.postId,
+      mediaType: 'image',
+      canonicalUrl: postCanonical ?? item.canonicalUrl,
+      title: extracted.title || item.title || `${SOCIAL_PLATFORM_LABEL[socialPlatform]}图文`,
+      text: extracted.text,
+      author: extracted.author,
+      capturedAt: new Date().toISOString(),
+      localMedia: { coverBlobKey: frameKeys[0], frameBlobKeys: frameKeys },
+      status: 'pending',
+      capsuleIds: [],
+    } satisfies AssetItem);
+    return { kind: 'done', asset };
   }
   const wasShortLink = new URL(item.url).hostname === 't.co' && item.sourceEntry === 'x';
   const canonicalUrl = (wasShortLink ? canonicalizeUrl(tab.url) : null) ?? item.canonicalUrl;

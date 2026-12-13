@@ -17,6 +17,7 @@ export interface PlatformAdapter {
   platform: SocialPlatform;
   extract(doc: Document): ExtractedEntry[];
   isCollectionReady?(doc: Document): boolean;
+  ensureCollectionReady?(doc: Document): Promise<boolean>;
   blockedReason(doc: Document, url: URL): string | null;
 }
 

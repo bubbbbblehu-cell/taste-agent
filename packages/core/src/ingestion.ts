@@ -69,6 +69,7 @@ export const HarvestCommandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('harvest:pause') }),
   z.object({ type: z.literal('harvest:resume') }),
   z.object({ type: z.literal('harvest:stop') }),
+  z.object({ type: z.literal('harvest:navigate') }),
 ]);
 export const QuickCaptureSchema = z.object({
   type: z.literal('capture:quick'),

@@ -1,13 +1,19 @@
-export type RuntimeMessage = { type: 'queue:kick' } | { type: 'analysis:kick' };
+import { SocialPlatformSchema, type SocialPlatform } from '@taste-agent/core';
 
-const MESSAGE_TYPES = new Set<string>(['queue:kick', 'analysis:kick']);
+export type RuntimeMessage =
+  | { type: 'queue:kick' }
+  | { type: 'analysis:kick' }
+  | { type: 'social:open'; platform: SocialPlatform; windowId?: number };
 
 export function isRuntimeMessage(value: unknown): value is RuntimeMessage {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    MESSAGE_TYPES.has(String((value as { type?: unknown }).type))
-  );
+  if (typeof value !== 'object' || value === null || !('type' in value)) return false;
+  const type = (value as { type?: unknown }).type;
+  if (type === 'queue:kick' || type === 'analysis:kick') return true;
+  if (type === 'social:open') {
+    const platform = (value as { platform?: unknown }).platform;
+    return SocialPlatformSchema.safeParse(platform).success;
+  }
+  return false;
 }
 
 export function kickBookmarkQueue(): Promise<unknown> {
@@ -17,5 +23,10 @@ export function kickBookmarkQueue(): Promise<unknown> {
 
 export function kickAnalysisQueue(): Promise<unknown> {
   const message: RuntimeMessage = { type: 'analysis:kick' };
+  return browser.runtime.sendMessage(message);
+}
+
+export function openSocialHarvest(platform: SocialPlatform, windowId?: number): Promise<unknown> {
+  const message: RuntimeMessage = { type: 'social:open', platform, windowId };
   return browser.runtime.sendMessage(message);
 }

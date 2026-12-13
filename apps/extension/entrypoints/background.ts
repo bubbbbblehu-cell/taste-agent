@@ -1,8 +1,17 @@
 import { ANALYSIS_ALARM, runAnalysisQueue } from '@/src/analysis/analysisQueue';
 import { QUEUE_ALARM, runBookmarkQueue } from '@/src/collectors/bookmarkQueue';
-import { HarvestCommandSchema, QuickCaptureSchema, HttpUrlSchema } from '@taste-agent/core';
+import { registerContextMenus } from '@/src/collectors/contextMenuCapture';
+import { handlePointCommand, handlePointPicked } from '@/src/collectors/pointChatBackground';
+import type { PickedPayload } from '@/src/collectors/pointPicker';
+import { HarvestCommandSchema, PointCommandSchema, QuickCaptureSchema, HttpUrlSchema } from '@taste-agent/core';
 import { quickCapture } from '@/src/collectors/quickCapture';
-import { connectHarvest, handleHarvestCommand, pauseHarvest, resetInterruptedHarvest } from '@/src/harvest/background';
+import {
+  connectHarvest,
+  handleHarvestCommand,
+  openSocialPlatformTab,
+  pauseHarvest,
+  resetInterruptedHarvest,
+} from '@/src/harvest/background';
 import { isRuntimeMessage } from '@/src/messages';
 
 async function openWorkbench(): Promise<void> {
@@ -54,6 +63,7 @@ export default defineBackground(() => {
   });
 
   browser.runtime.onConnect.addListener(connectHarvest);
+  registerContextMenus();
   browser.tabs.onActivated.addListener(({ tabId, windowId }) => {
     void pauseHarvest('已暂停，请回到原收藏页再继续', (page) => page.windowId === windowId && page.tabId !== tabId);
   });
@@ -62,16 +72,32 @@ export default defineBackground(() => {
   });
   void resetInterruptedHarvest();
 
-  browser.runtime.onMessage.addListener((message: unknown, sender: { url?: string }) => {
+  browser.runtime.onMessage.addListener((message: unknown, sender: { url?: string; tab?: { id?: number; windowId?: number; url?: string } }) => {
     if (sender.url === browser.runtime.getURL('/sidepanel.html')) {
       const harvest = HarvestCommandSchema.safeParse(message);
       if (harvest.success) return respond(handleHarvestCommand(harvest.data));
       const capture = QuickCaptureSchema.safeParse(message);
       if (capture.success) return respond(quickCapture(capture.data));
+      const point = PointCommandSchema.safeParse(message);
+      if (point.success) return respond(handlePointCommand(point.data));
+    }
+    if (
+      typeof message === 'object' &&
+      message !== null &&
+      (message as { type?: unknown }).type === 'point:picked'
+    ) {
+      void handlePointPicked(message as PickedPayload, sender.tab);
+      return undefined;
     }
     if (!isRuntimeMessage(message)) return undefined;
     if (message.type === 'queue:kick') void runBookmarkQueue();
     if (message.type === 'analysis:kick') void runAnalysisQueue();
+    if (message.type === 'social:open') {
+      const allowed =
+        sender.url === browser.runtime.getURL('/workbench.html') ||
+        sender.url === browser.runtime.getURL('/sidepanel.html');
+      if (allowed) return respond(openSocialPlatformTab(message.platform, message.windowId));
+    }
     return undefined;
   });
 

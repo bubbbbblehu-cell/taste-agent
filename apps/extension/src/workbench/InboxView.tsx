@@ -1,8 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { SOURCE_ENTRY_LABEL, type AssetItem } from '@taste-agent/core';
+import {
+  SOCIAL_PLATFORM_LABEL,
+  SOURCE_ENTRY_LABEL,
+  type AssetItem,
+  type SocialPlatform,
+} from '@taste-agent/core';
 import { db } from '../storage/db';
 import { canAnalyze, needsAnalysis } from '../analysis/jobs';
+import { openSocialHarvest } from '../messages';
 import { AddToCapsuleDialog } from './AddToCapsuleDialog';
 import { AnalysisBar } from './AnalysisBar';
 import { AnalyzeDialog } from './AnalyzeDialog';
@@ -15,6 +21,28 @@ import { ImportImages } from './ImportImages';
 import { QueueBar } from './QueueBar';
 import { matchesSource, type SourceFilter } from './SourceTree';
 import { Button } from './ui';
+
+const SOCIAL_GUIDE: Record<SocialPlatform, { button: string; emptyBody: string }> = {
+  xiaohongshu: {
+    button: '前往小红书收割收藏',
+    emptyBody:
+      '点击下方按钮打开小红书并展开右侧插件栏。登录小红书后，点侧边栏的「前往我的收藏页」即可自动跳到你的收藏夹并慢速批量收录图文；日常刷到喜欢的图片也可以直接右键一键收录，无需复制粘贴链接。',
+  },
+  x: {
+    button: '前往 X 收割书签',
+    emptyBody:
+      '点击下方按钮打开 X 书签页并展开右侧插件栏，按 1.5–3.5 秒拟人节奏批量收割书签中的图文与网站外链；平时刷到喜欢的推文或图片也可以右键一键收录，无需复制粘贴链接。',
+  },
+  instagram: {
+    button: '前往 Instagram 收割已保存',
+    emptyBody:
+      '点击下方按钮打开 Instagram 并展开右侧插件栏。登录后在侧边栏点「前往已保存页」即可慢速批量收割收藏夹图文；日常看到喜欢的图片也可以右键一键收录，无需复制粘贴链接。',
+  },
+};
+
+function isSocialEntry(entry: SourceFilter['entry']): entry is SocialPlatform {
+  return entry === 'xiaohongshu' || entry === 'x' || entry === 'instagram';
+}
 
 type Filter = 'all' | 'pending' | 'ready' | 'noise' | 'needs_manual' | 'failed';
 
@@ -45,6 +73,24 @@ export function InboxView({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [analyzing, setAnalyzing] = useState<AssetItem[] | null>(null);
   const [adding, setAdding] = useState<AssetItem[] | null>(null);
+  const [windowId, setWindowId] = useState<number>();
+  const socialPlatform = isSocialEntry(source.entry) ? source.entry : null;
+
+  useEffect(() => {
+    void browser.windows
+      .getCurrent()
+      .then((win) => setWindowId(win.id))
+      .catch(() => undefined);
+  }, []);
+
+  const launchSocialHarvest = (platform: SocialPlatform) => {
+    const sidePanel = (globalThis as { chrome?: { sidePanel?: { open(opts: { windowId: number }): Promise<void> } } })
+      .chrome?.sidePanel;
+    if (sidePanel && windowId !== undefined) {
+      void sidePanel.open({ windowId }).catch(() => undefined);
+    }
+    void openSocialHarvest(platform, windowId).catch(() => undefined);
+  };
 
   const queuedIds = useLiveQuery(
     async () => new Set((await db.analysis.where('status').anyOf('queued', 'running').toArray()).map((j) => j.assetId)),
@@ -97,11 +143,25 @@ export function InboxView({
           <p className="mt-2 text-[13px] text-muted">{summary}</p>
         </div>
         <div className="flex flex-wrap justify-end gap-2">
-          <Button onClick={() => setImportType('links')}>粘贴链接</Button>
-          <Button onClick={() => setImportType('images')}>导入图片</Button>
-          <Button variant={toAnalyze.length > 0 ? 'secondary' : 'primary'} onClick={() => setImporting(true)}>
-            导入 Chrome 书签
-          </Button>
+          {socialPlatform ? (
+            <>
+              <Button onClick={() => setImportType('images')}>导入图片</Button>
+              <Button
+                variant={toAnalyze.length > 0 ? 'secondary' : 'primary'}
+                onClick={() => launchSocialHarvest(socialPlatform)}
+              >
+                {SOCIAL_GUIDE[socialPlatform].button}
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button onClick={() => setImportType('links')}>粘贴链接</Button>
+              <Button onClick={() => setImportType('images')}>导入图片</Button>
+              <Button variant={toAnalyze.length > 0 ? 'secondary' : 'primary'} onClick={() => setImporting(true)}>
+                导入 Chrome 书签
+              </Button>
+            </>
+          )}
           {toAnalyze.length > 0 && (
             <Button variant="primary" onClick={() => setAnalyzing(toAnalyze)}>
               解析 {toAnalyze.length} 条
@@ -114,7 +174,19 @@ export function InboxView({
       <AnalysisBar />
       <InboxSuggestions assets={allAssets} capsules={capsules} />
 
-      {allAssets.length === 0 ? (
+      {socialPlatform && assets.length === 0 ? (
+        <div className="flex flex-col items-start border-t border-line pt-16">
+          <h2 className="text-lg font-medium tracking-tight">
+            从你的 {SOCIAL_PLATFORM_LABEL[socialPlatform]} 收藏开始
+          </h2>
+          <p className="mt-3 max-w-[500px] text-[13px] leading-6 text-muted">
+            {SOCIAL_GUIDE[socialPlatform].emptyBody}
+          </p>
+          <Button variant="primary" className="mt-6" onClick={() => launchSocialHarvest(socialPlatform)}>
+            {SOCIAL_GUIDE[socialPlatform].button}
+          </Button>
+        </div>
+      ) : allAssets.length === 0 ? (
         <div className="flex flex-col items-start border-t border-line pt-16">
           <h2 className="text-lg font-medium tracking-tight">从吃灰的书签开始</h2>
           <p className="mt-3 max-w-[460px] text-[13px] leading-6 text-muted">
