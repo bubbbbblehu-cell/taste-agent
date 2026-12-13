@@ -59,6 +59,7 @@ function reply(kind, system, text) {
       capsules: [
         { name: '暗色极简产品官网', description: 'SaaS 产品官网', primaryMedia: 'website', assets: pick('产品站'), rationale: '同为近黑底单强调色' },
         { name: '编辑感作品集', description: '个人作品集', primaryMedia: 'website', assets: pick('作品集'), rationale: '米白底衬线标题' },
+        { name: '画布式展览设计', description: '独立展览页面', primaryMedia: 'website', assets: pick('画布设计'), rationale: '以展品组织首屏' },
       ],
     };
   }
@@ -67,7 +68,11 @@ function reply(kind, system, text) {
     return {
       assignments: rows
         .filter((r) => r.label.startsWith('A'))
-        .map((r) => ({ asset: r.label, capsule: product?.label ?? null, reason: '同为近黑底单强调色' })),
+        .map((r) => ({
+          asset: r.label,
+          capsule: r.data.title.includes('产品站') ? product?.label ?? null : null,
+          reason: '同为近黑底单强调色',
+        })),
     };
   }
   if (kind === 'distill') {
@@ -366,34 +371,57 @@ try {
   await waitFor('noise tab count', bodyHas, ['疑似噪音']);
   await screenshot('m3-inbox.png');
 
-  // 2. Smart grouping.
+  // 2. The inbox proposes grouping automatically and keeps it after reload.
   console.log('\n— grouping');
-  await click('审美胶囊', { within: 'aside' });
-  await click('智能分组', { exact: true });
-  await waitFor('grouping dialog', bodyHas, ['创建 2 个胶囊']);
-  await screenshot('m3-grouping.png');
-  await click('创建 2 个胶囊', { exact: true });
-  await waitFor('capsules created', () => document.querySelectorAll('[data-capsule-id]').length === 2);
+  await waitFor('automatic inbox grouping', bodyHas, ['建议新建 2 个胶囊'], 60_000);
   snap = await read();
+  check('inbox grouping waits for confirmation', snap.capsules.length === 0 && ready.every((asset) =>
+    snap.assets.find((latest) => latest.id === asset.id).capsuleIds.length === 0
+  ));
+  await reload();
+  await waitFor('grouping restored in inbox', bodyHas, ['建议新建 2 个胶囊']);
+  check('reloading the inbox does not repeat grouping', requests.filter((r) => r.kind === 'group').length === 1);
+  await screenshot('m3-grouping.png');
+  await click('确认建议', { exact: true });
+  snap = await waitDb('confirmed capsules created', (state) => state.capsules.length === 2);
   const product = snap.capsules.find((c) => c.name === '暗色极简产品官网');
   const portfolio = snap.capsules.find((c) => c.name === '编辑感作品集');
   check('grouping created 2 capsules with the right members', product?.assetIds.length === 4 && portfolio?.assetIds.length === 3);
   check('assets point back to their capsule', snap.assets.filter((a) => a.capsuleIds.includes(product?.id)).length === 4);
   check('noise asset was not sent to grouping', !requests.find((r) => r.kind === 'group')?.text.includes('404'));
+  await click('审美胶囊', { within: 'aside' });
   await screenshot('m3-capsules.png');
 
-  // 3. A newly analyzed asset gets a capsule suggestion chip.
+  // 3. Review existing assignments and new capsules together.
   console.log('\n— suggestion');
-  await evaluate(pageDb, 'seed', { assets: [asset(9, '产品站 5', '产品')] });
+  const next = [asset(9, '产品站 5', '产品'), asset(10, '产品站 待确认', '产品'),
+    ...Array.from({ length: 5 }, (_, i) => asset(11 + i, `画布设计 ${i + 1}`, '画布设计'))];
+  await evaluate(pageDb, 'seed', { assets: next });
   await reload();
-  await click('解析 1 条');
+  await click('解析 7 条');
   await click('开始解析', { exact: true });
-  await waitFor('suggestion chip', bodyHas, ['建议归入「暗色极简产品官网」'], 60_000);
+  await waitFor('both suggestion kinds in the inbox', bodyHas, ['建议新建 1 个胶囊 · 归入已有胶囊 2 条'], 60_000);
   check('assign request used the parse model', requests.some((r) => r.kind === 'assign' && r.url.includes('mock-parse')));
-  await click('加入', { exact: true, within: '[data-asset-id="m3-9"]' });
-  snap = await waitDb('suggestion accepted', (s) => capsuleIn(s, product.id)?.assetIds.includes('m3-9'), 10_000).catch(() => read());
+  const latestGroup = requests.filter((r) => r.kind === 'group').at(-1);
+  check('grouping uses the compile model and excludes existing assignments',
+    latestGroup.url.includes('mock-compile') && latestGroup.text.includes('画布设计') && !latestGroup.text.includes('产品站 5'));
+  snap = await read();
+  check('both suggestion types wait for confirmation', snap.capsules.length === 2 &&
+    next.every((asset) => snap.assets.find((latest) => latest.id === asset.id).capsuleIds.length === 0));
+
+  await click('查看和调整', { exact: true });
+  await waitFor('combined review', bodyHas, ['调整分组建议']);
+  await evaluate(pageSetValue, 'select[aria-label="「产品站 待确认」归入哪个胶囊"]', '');
+  await evaluate(pageSetValue, 'input[aria-label="胶囊名称"]', '画布作品展览');
+  await click('保存调整', { exact: true });
+  snap = await waitDb('combined review accepted', (state) => capsuleIn(state, product.id)?.assetIds.includes('m3-9') &&
+    state.capsules.some((capsule) => capsule.name === '画布作品展览'));
   const a9 = snap.assets.find((a) => a.id === 'm3-9');
-  check('accepting the chip adds the asset to the capsule', capsuleIn(snap, product.id)?.assetIds.includes('m3-9') && !a9.capsuleSuggestion && a9.capsuleIds.includes(product.id));
+  const skipped = snap.assets.find((a) => a.id === 'm3-10');
+  const canvas = snap.capsules.find((c) => c.name === '画布作品展览');
+  check('adjusting suggestions creates the renamed capsule and assigns the selected asset',
+    canvas.assetIds.length === 5 && !a9.capsuleSuggestion && a9.capsuleIds.includes(product.id));
+  check('an ignored suggestion is left in the inbox', !skipped.capsuleSuggestion && skipped.capsuleIds.length === 0);
 
   // 4. Constitution: distill, pin, add, re-distill.
   console.log('\n— constitution');

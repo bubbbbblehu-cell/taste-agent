@@ -10,6 +10,7 @@ import { AssetCard } from './AssetCard';
 import { AssetDetail } from './AssetDetail';
 import { BookmarkImportDialog } from './BookmarkImportDialog';
 import { ImportLinksDialog } from './ImportLinksDialog';
+import { InboxSuggestions } from './InboxSuggestions';
 import { ImportImages } from './ImportImages';
 import { QueueBar } from './QueueBar';
 import { matchesSource, type SourceFilter } from './SourceTree';
@@ -50,11 +51,8 @@ export function InboxView({
     [],
     new Set<string>()
   );
-  const capsuleNames = useLiveQuery(
-    async () => new Map((await db.capsules.toArray()).map((c) => [c.id, c.name])),
-    [],
-    new Map<string, string>()
-  );
+  const capsules = useLiveQuery(() => db.capsules.orderBy('name').toArray(), [], []);
+  const capsuleNames = new Map(capsules.map((capsule) => [capsule.id, capsule.name]));
 
   const counts = useMemo(
     () => Object.fromEntries(FILTERS.map((f) => [f.id, assets.filter(f.test).length])) as Record<Filter, number>,
@@ -114,6 +112,7 @@ export function InboxView({
 
       <QueueBar />
       <AnalysisBar />
+      <InboxSuggestions assets={allAssets} capsules={capsules} />
 
       {allAssets.length === 0 ? (
         <div className="flex flex-col items-start border-t border-line pt-16">

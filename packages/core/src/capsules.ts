@@ -65,13 +65,25 @@ const ProposalOutputSchema = z.object({
     .max(5),
 });
 
-export interface CapsuleProposal {
-  name: string;
-  description: string;
-  primaryMedia: TasteCapsule['primaryMedia'];
-  assetIds: string[];
-  rationale?: string;
-}
+export const CapsuleProposalSchema = z.object({
+  name: z.string(),
+  description: z.string(),
+  primaryMedia: z.enum(['website', 'video', 'mixed']),
+  assetIds: z.array(z.string()),
+  rationale: z.string().optional(),
+});
+
+export type CapsuleProposal = z.infer<typeof CapsuleProposalSchema>;
+
+export const InboxSuggestionDraftSchema = z.object({
+  id: z.string(),
+  batchId: z.string().optional(),
+  status: z.enum(['generating', 'ready', 'error']),
+  proposals: z.array(CapsuleProposalSchema),
+  message: z.string().optional(),
+});
+
+export type InboxSuggestionDraft = z.infer<typeof InboxSuggestionDraftSchema>;
 
 const GROUPING_SYSTEM = `你是审美策展人。用户收藏了一批已经拆解成「审美基因」的素材，你要把它们分成 1–5 个「审美胶囊」。每个胶囊是一个自洽的审美语境，将来会单独指导一次设计或生成，所以组内必须同质，组间必须界限清楚。
 

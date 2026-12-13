@@ -148,4 +148,5 @@ export interface AnalysisRun {
   startedAt: string;
   inputTokens: number;
   outputTokens: number;
+  suggestAfterAnalysis?: true;
 }

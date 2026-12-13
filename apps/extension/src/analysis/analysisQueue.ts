@@ -1,6 +1,5 @@
 import {
   analyzeAsset,
-  assignToCapsules,
   AssetItemSchema,
   MAX_ANALYSIS_IMAGES,
   ModelCallError,
@@ -120,31 +119,6 @@ async function analyzeOne(config: ProviderConfig, job: AnalysisJob): Promise<voi
 }
 
 /**
- * After a batch, suggest a home for newly analyzed assets that are not in any
- * capsule yet. Uses the cheap parse model and text only; failures are ignored.
- */
-async function suggestCapsulesForNewAssets(config: ProviderConfig, assetIds: string[]): Promise<void> {
-  const capsules = await db.capsules.toArray();
-  if (capsules.length === 0 || assetIds.length === 0) return;
-  const fresh = (await db.assets.bulkGet(assetIds)).filter(
-    (a): a is AssetItem => !!a && a.status === 'ready' && a.capsuleIds.length === 0 && !a.capsuleSuggestion
-  );
-  if (fresh.length === 0) return;
-  const allAssets = await db.assets.toArray();
-  const byId = new Map(allAssets.map((a) => [a.id, a]));
-  try {
-    const { assignments } = await assignToCapsules(config, fresh, capsules, (c) =>
-      c.assetIds.map((id) => byId.get(id)).filter((a): a is AssetItem => !!a)
-    );
-    for (const a of assignments) {
-      await db.assets.update(a.assetId, { capsuleSuggestion: { capsuleId: a.capsuleId, reason: a.reason } });
-    }
-  } catch (err) {
-    console.warn('[analysis] capsule suggestion skipped:', err);
-  }
-}
-
-/**
  * Runs queued analysis jobs in the background (two at a time). Safe to call
  * repeatedly; a watchdog alarm resumes the queue if the service worker is
  * terminated mid-run.
@@ -156,7 +130,6 @@ export async function runAnalysisQueue(): Promise<void> {
   }
   running = true;
   rerunRequested = false;
-  const finished: string[] = [];
   try {
     await db.analysis.where('status').equals('running').modify({ status: 'queued' });
     const pending = await db.analysis.where('status').equals('queued').count();
@@ -183,7 +156,6 @@ export async function runAnalysisQueue(): Promise<void> {
         if (!job) return;
         try {
           await analyzeOne(config, job);
-          finished.push(job.assetId);
         } catch (err) {
           if (err instanceof QueueStopped) stopped = true;
           else throw err;
@@ -191,8 +163,6 @@ export async function runAnalysisQueue(): Promise<void> {
       }
     };
     await Promise.all(Array.from({ length: CONCURRENCY }, worker));
-
-    if (!stopped) await suggestCapsulesForNewAssets(config, finished);
   } finally {
     await browser.alarms.clear(ANALYSIS_ALARM);
     running = false;

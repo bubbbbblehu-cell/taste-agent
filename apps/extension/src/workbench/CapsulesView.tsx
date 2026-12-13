@@ -3,29 +3,12 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { MIN_ASSETS_FOR_GROUPING, type AssetItem, type CapsuleProposal, type TasteCapsule, type TokenUsage } from '@taste-agent/core';
 import { db } from '../storage/db';
 import { createCapsule, createCapsulesFromProposals, proposeCapsules } from './capsuleActions';
-import { Button, Modal, Thumb, formatUsage, inputClass, textareaClass } from './ui';
+import { Button, Modal, Thumb, inputClass, textareaClass } from './ui';
+import { GroupingDialog, MediaSelect } from './GroupingDialog';
+
+export { MediaSelect } from './GroupingDialog';
 
 const MEDIA_LABEL: Record<TasteCapsule['primaryMedia'], string> = { website: '网站', video: '视频', mixed: '混合' };
-
-export function MediaSelect({ value, onChange }: { value: TasteCapsule['primaryMedia']; onChange: (v: TasteCapsule['primaryMedia']) => void }) {
-  return (
-    <div className="flex shrink-0 gap-1">
-      {(Object.keys(MEDIA_LABEL) as TasteCapsule['primaryMedia'][]).map((m) => (
-        <button
-          key={m}
-          type="button"
-          onClick={() => onChange(m)}
-          className={[
-            'h-7 whitespace-nowrap rounded-md px-2.5 text-xs transition-colors',
-            value === m ? 'bg-ink text-paper' : 'text-muted hover:text-ink',
-          ].join(' ')}
-        >
-          {MEDIA_LABEL[m]}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 function NewCapsuleDialog({ onClose }: { onClose: (id?: string) => void }) {
   const [name, setName] = useState('');
@@ -58,99 +41,6 @@ function NewCapsuleDialog({ onClose }: { onClose: (id?: string) => void }) {
         <input autoFocus className={inputClass} placeholder="名称，例如：暖调胶片感生活 Vlog" value={name} onChange={(e) => setName(e.target.value)} />
         <textarea rows={2} className={textareaClass} placeholder="适用场景与核心特征（可选）" value={description} onChange={(e) => setDescription(e.target.value)} />
         <MediaSelect value={media} onChange={setMedia} />
-      </div>
-    </Modal>
-  );
-}
-
-interface DraftProposal extends CapsuleProposal {
-  accepted: boolean;
-}
-
-function GroupingDialog({
-  proposals: initial,
-  usage,
-  assets,
-  onClose,
-}: {
-  proposals: CapsuleProposal[];
-  usage: TokenUsage;
-  assets: Map<string, AssetItem>;
-  onClose: () => void;
-}) {
-  const [drafts, setDrafts] = useState<DraftProposal[]>(() => initial.map((p) => ({ ...p, accepted: true })));
-  const [saving, setSaving] = useState(false);
-  const patch = (i: number, p: Partial<DraftProposal>) => setDrafts((prev) => prev.map((d, j) => (j === i ? { ...d, ...p } : d)));
-  const accepted = drafts.filter((d) => d.accepted && d.assetIds.length > 0 && d.name.trim());
-
-  return (
-    <Modal
-      eyebrow="智能分组"
-      title={`AI 建议了 ${initial.length} 个胶囊`}
-      width={760}
-      onClose={onClose}
-      footer={
-        <>
-          <span className="text-xs text-faint">本次用量 {formatUsage(usage)}</span>
-          <div className="flex gap-1">
-            <Button variant="ghost" onClick={onClose}>放弃</Button>
-            <Button
-              variant="primary"
-              disabled={saving || accepted.length === 0}
-              onClick={async () => {
-                setSaving(true);
-                await createCapsulesFromProposals(accepted);
-                onClose();
-              }}
-            >
-              创建 {accepted.length} 个胶囊
-            </Button>
-          </div>
-        </>
-      }
-    >
-      <div className="divide-y divide-line">
-        {drafts.map((d, i) => (
-          <section key={i} className={['py-5 first:pt-0 last:pb-0', d.accepted ? '' : 'opacity-50'].join(' ')}>
-            <div className="flex items-start gap-3">
-              <input
-                type="checkbox"
-                aria-label="采用"
-                className="mt-2.5 accent-[var(--color-ink)]"
-                checked={d.accepted}
-                onChange={(e) => patch(i, { accepted: e.target.checked })}
-              />
-              <div className="min-w-0 flex-1 space-y-2">
-                <div className="flex items-center gap-3">
-                  <input className={`${inputClass} font-medium`} value={d.name} onChange={(e) => patch(i, { name: e.target.value })} />
-                  <MediaSelect value={d.primaryMedia} onChange={(primaryMedia) => patch(i, { primaryMedia })} />
-                </div>
-                <textarea rows={2} className={textareaClass} value={d.description} onChange={(e) => patch(i, { description: e.target.value })} />
-                {d.rationale && <p className="text-xs leading-5 text-muted">分组理由：{d.rationale}</p>}
-                <div className="flex flex-wrap gap-2 pt-1">
-                  {d.assetIds.map((id) => {
-                    const asset = assets.get(id);
-                    if (!asset) return null;
-                    return (
-                      <span key={id} className="group relative w-[104px]">
-                        <Thumb blobKey={asset.localMedia.coverBlobKey} className="aspect-[16/10] w-full" />
-                        <span className="mt-1 block truncate text-[11px] text-muted">{asset.title}</span>
-                        <button
-                          type="button"
-                          aria-label="移出"
-                          className="absolute right-1 top-1 hidden h-5 w-5 items-center justify-center rounded bg-paper/90 text-[11px] text-muted ring-1 ring-line hover:text-ink group-hover:flex"
-                          onClick={() => patch(i, { assetIds: d.assetIds.filter((x) => x !== id) })}
-                        >
-                          ✕
-                        </button>
-                      </span>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          </section>
-        ))}
       </div>
     </Modal>
   );
@@ -255,7 +145,15 @@ export function CapsulesView({ assets, onOpenCapsule }: { assets: AssetItem[]; o
           }}
         />
       )}
-      {result && <GroupingDialog proposals={result.proposals} usage={result.usage} assets={byId} onClose={() => setResult(null)} />}
+      {result && (
+        <GroupingDialog
+          proposals={result.proposals}
+          usage={result.usage}
+          assets={byId}
+          onConfirm={createCapsulesFromProposals}
+          onClose={() => setResult(null)}
+        />
+      )}
     </>
   );
 }

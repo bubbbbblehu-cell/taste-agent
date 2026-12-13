@@ -5,6 +5,7 @@ import { kickBookmarkQueue } from '../messages';
 import { backfillBookmarkPaths } from '../collectors/bookmarkTree';
 import { CapsuleDetail } from './CapsuleDetail';
 import { CapsulesView } from './CapsulesView';
+import { useInboxSuggestionRunner } from './InboxSuggestions';
 import { InboxView } from './InboxView';
 import { useAutoLocalSync } from './LocalSyncSettings';
 import { SettingsView } from './SettingsView';
@@ -46,6 +47,7 @@ function NavItem({
 
 export function App() {
   useAutoLocalSync();
+  useInboxSuggestionRunner();
   const [view, setView] = useState<View>('inbox');
   const [source, setSource] = useState<SourceFilter>(ALL_SOURCES);
   const [capsuleId, setCapsuleId] = useState<string | null>(null);

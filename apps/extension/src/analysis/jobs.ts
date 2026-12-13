@@ -23,7 +23,12 @@ export async function enqueueAnalysis(assets: AssetItem[]): Promise<number> {
   await db.transaction('rw', db.analysis, db.settings, async () => {
     const active = await db.analysis.where('status').anyOf('queued', 'running').count();
     if (active === 0) {
-      const run: AnalysisRun = { startedAt: new Date(now).toISOString(), inputTokens: 0, outputTokens: 0 };
+      const run: AnalysisRun = {
+        startedAt: new Date(now).toISOString(),
+        inputTokens: 0,
+        outputTokens: 0,
+        suggestAfterAnalysis: true,
+      };
       await db.settings.put({ key: ANALYSIS_RUN_KEY, value: run });
     }
     await db.analysis.bulkPut(

@@ -75,6 +75,7 @@ export function AnalyzeDialog({
             <dt className="text-muted">说明</dt>
             <dd className="space-y-1 leading-6 text-muted">
               <p>每条最多发送 3 张短边 768px 的截图，以及抽到的真实 CSS 和你的批注。</p>
+              <p>解析结束后，工作台会用文本摘要生成胶囊建议，确认后才归档。</p>
               {reanalyze > 0 && <p>其中 {reanalyze} 条已经解析过，会重新调用模型并覆盖原结果。</p>}
               {videos > 0 && <p>{videos} 条视频目前只有封面，结果会标注「精度有限」。</p>}
             </dd>
