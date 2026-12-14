@@ -38,7 +38,9 @@ function runHarvest(adapter: PlatformAdapter): void {
   let state: 'idle' | 'running' | 'paused' | 'stopped' = 'idle';
   let count = 0;
   let limit = 0;
+  let skipKeywords: string[] = [];
   let ack: ((result: ItemResult) => void) | undefined;
+  let frameAck: ((ok: boolean) => void) | undefined;
 
   const post = (message: HarvestPageMessage) => {
     if (connected) port.postMessage(message);
@@ -50,6 +52,7 @@ function runHarvest(adapter: PlatformAdapter): void {
     const message = parsed.data;
     if (message.type === 'start' && state === 'idle') {
       limit = message.limit;
+      skipKeywords = (message.skipKeywords ?? []).map((k) => k.trim().toLowerCase()).filter(Boolean);
       state = 'running';
       void loop().catch((error: unknown) =>
         finish('blocked', error instanceof Error ? error.message.slice(0, 240) : '读取收藏页失败')
@@ -57,6 +60,9 @@ function runHarvest(adapter: PlatformAdapter): void {
     } else if (message.type === 'ack' && message.seq === count) {
       ack?.(message.result);
       ack = undefined;
+    } else if (message.type === 'frame_ack' && message.seq === count) {
+      frameAck?.(message.ok);
+      frameAck = undefined;
     } else if (message.type === 'pause' && state === 'running') {
       state = 'paused';
     } else if (message.type === 'resume' && state === 'paused') {
@@ -67,6 +73,7 @@ function runHarvest(adapter: PlatformAdapter): void {
     connected = false;
     state = 'stopped';
     ack?.('error');
+    frameAck?.(false);
   });
 
   post({ type: 'ready', url: location.href });
@@ -119,6 +126,22 @@ function runHarvest(adapter: PlatformAdapter): void {
         seen.add(entry.item.postId);
         inspected++;
         count++;
+        const hay = `${entry.item.title}\n${entry.item.text ?? ''}`.toLowerCase();
+        const keywordSkipped = skipKeywords.some((kw) => hay.includes(kw));
+        if (entry.item.mediaType === 'video' && !keywordSkipped && adapter.sampleVideo) {
+          let frameIndex = 0;
+          await adapter.sampleVideo(
+            entry,
+            (rect, viewport) =>
+              new Promise<boolean>((resolve) => {
+                frameAck = resolve;
+                post({ type: 'video_frame', seq: count, frameIndex: frameIndex++, rect, viewport });
+              }),
+            () => state !== 'running' || document.hidden
+          );
+          if (entry.item.text) serialized.item.text = entry.item.text;
+          if (!await waitUntilVisible()) return finish('stopped');
+        }
         await new Promise<ItemResult>((resolve) => {
           ack = resolve;
           post({ type: 'item', seq: count, entry: serialized });

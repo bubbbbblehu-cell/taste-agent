@@ -21,6 +21,7 @@ const repoRoot = path.resolve(extDir, '../..');
 const outDir = path.join(repoRoot, '.cache/e2e');
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const API_KEY = 'e2e-key';
+let trialRelay;
 
 // ---------- mock Gemini ----------
 const requests = [];
@@ -122,13 +123,16 @@ const server = http.createServer((req, res) => {
     const kind = kindOf(system);
     requests.push({ kind, url: req.url, key: req.headers['x-goog-api-key'], system, text, images: parts.filter((p) => p.inlineData).map((p) => p.inlineData.mimeType) });
     const out = reply(kind, system, text);
-    res.writeHead(200, { 'content-type': 'application/json', ...cors });
-    res.end(
-      JSON.stringify({
+    const respond = () => {
+      res.writeHead(200, { 'content-type': 'application/json', ...cors });
+      res.end(JSON.stringify({
         candidates: [{ content: { parts: [{ text: typeof out === 'string' ? out : JSON.stringify(out) }] } }],
         usageMetadata: { promptTokenCount: 1200, candidatesTokenCount: 300 },
-      })
-    );
+      }));
+    };
+    // Exercise Chrome's service-worker lifecycle threshold through the real trial relay.
+    if (kind === 'analyze' && text.includes('好友试用素材')) setTimeout(respond, 32_000);
+    else respond();
   });
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -136,6 +140,36 @@ const base = `http://127.0.0.1:${server.address().port}`;
 
 // ---------- minimal CDP over --remote-debugging-pipe ----------
 const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'taste-agent-e2e-m3-'));
+
+async function startTrialRelay() {
+  const configPath = path.join(profile, 'trial-config.json');
+  const invite = 'e2e-trial-code-only-not-a-live-secret';
+  await fs.writeFile(configPath, JSON.stringify({
+    upstream: { provider: 'gemini', baseUrl: base },
+    models: [
+      { id: 'trial-vision', label: '试用视觉模型', roles: ['parse'], supportsImages: true },
+      { id: 'trial-writer', label: '试用编译模型', roles: ['compile'], supportsImages: false },
+    ],
+  }));
+  trialRelay = spawn(process.execPath, [path.join(repoRoot, 'scripts/trial-relay.mjs'), configPath], {
+    env: { ...process.env, TASTE_TRIAL_HOST: '127.0.0.1', TASTE_TRIAL_PORT: '0', TASTE_TRIAL_UPSTREAM_KEY: API_KEY, TASTE_TRIAL_INVITE: invite, TASTE_TRIAL_EXPIRES_AT: '' },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  const port = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('trial relay did not start')), 10_000);
+    const fail = (err) => { clearTimeout(timer); reject(err); };
+    trialRelay.once('error', fail);
+    trialRelay.once('exit', (code) => fail(new Error(`trial relay exited with ${code}`)));
+    trialRelay.stdout.on('data', (chunk) => {
+      const match = chunk.toString().match(/127\.0\.0\.1:(\d+)/);
+      if (match) { clearTimeout(timer); resolve(Number(match[1])); }
+    });
+  });
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const { encodeTrialCode } = await import(path.join(repoRoot, 'packages/core/dist/index.js'));
+  return { baseUrl, invite, code: encodeTrialCode({ baseUrl, invite }) };
+}
+
 const chrome = spawn(
   CHROME,
   [`--user-data-dir=${profile}`, '--remote-debugging-pipe', '--enable-unsafe-extension-debugging', '--no-first-run', '--no-default-browser-check', '--window-size=1440,900', 'about:blank'],
@@ -303,7 +337,7 @@ async function screenshot(name) {
 async function reload() {
   await send('Page.reload', {}, sessionId);
   await sleep(500);
-  await waitFor('workbench ready', () => document.readyState === 'complete' && !!document.querySelector('aside'));
+  await waitFor('workbench ready', () => document.readyState === 'complete' && !!document.querySelector('[data-studio-nav]'));
   await sleep(500);
 }
 
@@ -345,7 +379,7 @@ try {
   ({ sessionId } = await send('Target.attachToTarget', { targetId, flatten: true }));
   await send('Runtime.enable', {}, sessionId);
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false }, sessionId);
-  await waitFor('workbench ready', () => document.readyState === 'complete' && !!document.querySelector('aside'));
+  await waitFor('workbench ready', () => document.readyState === 'complete' && !!document.querySelector('[data-studio-nav]'));
 
   await evaluate(pageDb, 'seed', {
     assets: initial,
@@ -370,6 +404,9 @@ try {
   check('analysis requests carry WebP screenshots (≤3) and the real CSS tokens', analyzeReqs.length === 8 && analyzeReqs.every((r) => r.images.length >= 1 && r.images.length <= 3 && r.images.every((m) => m === 'image/webp') && r.text.includes('真实 CSS Token')));
   await waitFor('noise tab count', bodyHas, ['疑似噪音']);
   await screenshot('m3-inbox.png');
+  await click('灵感墙', { exact: true });
+  await screenshot('m3-moodboard.png');
+  await click('策展', { exact: true });
 
   // 2. The inbox proposes grouping automatically and keeps it after reload.
   console.log('\n— grouping');
@@ -389,7 +426,7 @@ try {
   check('grouping created 2 capsules with the right members', product?.assetIds.length === 4 && portfolio?.assetIds.length === 3);
   check('assets point back to their capsule', snap.assets.filter((a) => a.capsuleIds.includes(product?.id)).length === 4);
   check('noise asset was not sent to grouping', !requests.find((r) => r.kind === 'group')?.text.includes('404'));
-  await click('审美胶囊', { within: 'aside' });
+  await click('审美胶囊', { within: '[data-studio-nav]' });
   await screenshot('m3-capsules.png');
 
   // 3. Review existing assignments and new capsules together.
@@ -425,12 +462,13 @@ try {
 
   // 4. Constitution: distill, pin, add, re-distill.
   console.log('\n— constitution');
-  await click('审美胶囊', { within: 'aside' });
+  await click('审美胶囊', { within: '[data-studio-nav]' });
   await waitFor('capsule card', (id) => {
     const card = document.querySelector(`[data-capsule-id="${id}"]`);
     card?.click();
     return !!card;
   }, [product.id]);
+  await click('工作台', { exact: true });
   await click('提炼宪法', { exact: true });
   await waitFor('constitution distilled', () => document.querySelectorAll('[data-rules="principles"] li').length > 0);
   snap = await read();
@@ -528,7 +566,7 @@ try {
   // 6. Both exhibition views link locally calculated traits back to the evidence.
   console.log('\n— exhibition');
   const beforeExhibition = requests.length;
-  await click('审美展厅', { exact: true, within: 'aside' });
+  await click('审美展厅', { exact: true, within: '[data-studio-nav]' });
   await waitFor('the exhibition shows analyzed works only', bodyHas, ['14 件已解析作品']);
   await waitFor('typography classifier recognizes Inter as sans-serif', () =>
     document.querySelector('section[aria-labelledby="exhibition-profile"]')?.innerText.includes('无衬线字体')
@@ -587,11 +625,57 @@ try {
   check('every model request used the configured key', requests.every((r) => r.key === API_KEY));
   check('only analysis requests carried images', requests.every((r) => (r.kind === 'analyze') === r.images.length > 0));
   console.log(`      ${requests.length} model requests: ${Object.entries(requests.reduce((m, r) => ({ ...m, [r.kind]: (m[r.kind] ?? 0) + 1 }), {})).map(([k, n]) => `${k} ${n}`).join(', ')}`);
+
+  console.log('\n— friend trial');
+  const trial = await startTrialRelay();
+  const trialHeaders = { authorization: `Bearer ${trial.invite}`, 'content-type': 'application/json' };
+  const unauthorized = await fetch(`${trial.baseUrl}/v1/models`);
+  const forbidden = await fetch(`${trial.baseUrl}/v1/generate`, {
+    method: 'POST', headers: trialHeaders,
+    body: JSON.stringify({ role: 'parse', model: 'trial-writer', system: '', text: 'denied', maxOutputTokens: 16 }),
+  });
+  check('trial relay requires an invite and enforces model roles', unauthorized.status === 401 && forbidden.status === 403);
+
+  await click('设置', { exact: true, within: '[data-studio-nav]' });
+  await click('使用试用码', { exact: true });
+  await evaluate(pageSetValue, '#trial-code', trial.code);
+  await click('连接并加载模型', { exact: true });
+  await waitFor('trial catalog filters models for each role', () => {
+    const selects = document.querySelectorAll('#trial-title ~ div select');
+    return selects[0]?.options.length === 1 && selects[0].value === 'trial-vision' &&
+      selects[1]?.options.length === 1 && selects[1].value === 'trial-writer';
+  });
+  await click('测试所选模型', { exact: true });
+  await waitFor('both trial roles pass a text request', bodyHas, ['两个模型均已通过文本连接测试。']);
+  await click('保存并启用试用', { exact: true });
+  await waitFor('trial settings active', bodyHas, ['已启用试用模型。']);
+  await screenshot('m3-trial-settings.png');
+
+  const trialAsset = asset(30, '好友试用素材', '试用');
+  await evaluate(pageDb, 'seed', { assets: [trialAsset] });
+  await reload();
+  await click('解析 1 条');
+  await click('开始解析', { exact: true });
+  snap = await waitDb('slow image analysis through trial relay', (s) => s.assets.some((a) => a.id === trialAsset.id && a.status === 'ready'), 70_000);
+  const tried = snap.assets.find((a) => a.id === trialAsset.id);
+  const modelRequest = requests.find((r) => r.kind === 'analyze' && r.text.includes('好友试用素材'));
+  check('slow trial analysis forwards the image with the upstream key held only by the relay',
+    tried.analysis?.provider === 'trial' && tried.analysis.model === 'trial-vision' &&
+    modelRequest?.key === API_KEY && modelRequest.images[0] === 'image/webp');
+
+  await click('设置', { exact: true, within: '[data-studio-nav]' });
+  await waitFor('trial mode persisted across reload', bodyHas, ['正在使用试用模型']);
+  await click('自己的 API Key', { exact: true });
+  await waitFor('personal model settings were preserved', () =>
+    [...document.querySelectorAll('input')].some((input) => input.value === 'mock-parse'));
+  await click('保存模型设置', { exact: true });
+  await waitFor('personal settings restored', bodyHas, ['已保存']);
 } catch (err) {
   failed = true;
   console.error('E2E error:', err);
 } finally {
   await send('Browser.close').catch(() => chrome.kill());
+  trialRelay?.kill();
   server.close();
   await fs.rm(profile, { recursive: true, force: true }).catch(() => undefined);
   process.exitCode = failed ? 1 : 0;

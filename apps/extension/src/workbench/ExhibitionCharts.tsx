@@ -82,10 +82,10 @@ export function PreferenceProfile({
         })}
         <polygon
           points={polygon((i) => RADAR_RADIUS * axes[i].ratio)}
-          fill="var(--color-accent)"
-          fillOpacity={0.11}
-          stroke="var(--color-accent)"
-          strokeWidth={1.5}
+          fill="var(--color-ink)"
+          fillOpacity={0.05}
+          stroke="var(--color-ink)"
+          strokeWidth={1.25}
         />
         {axes.map((axis, i) => {
           const active = axis.id === selected?.dimension;
@@ -140,16 +140,17 @@ export function PreferenceProfile({
                     <circle
                       cx={point.x}
                       cy={point.y}
-                      r={9}
-                      fill="var(--color-accent)"
-                      fillOpacity={0.18}
+                      r={8}
+                      fill="none"
+                      stroke="var(--color-accent)"
+                      strokeWidth={1}
                     />
                   )}
                   <circle
                     cx={point.x}
                     cy={point.y}
-                    r={active ? 5 : hovered ? 4.5 : 3.2}
-                    fill="var(--color-accent)"
+                    r={active ? 4.5 : hovered ? 4 : 3}
+                    fill={active || hovered ? 'var(--color-accent)' : 'var(--color-ink)'}
                   />
                   {/* Generous invisible hit area around each point */}
                   <circle cx={point.x} cy={point.y} r={14} fill="transparent" />
@@ -177,10 +178,10 @@ export function PreferenceProfile({
                   onMouseEnter={() => setHoveredDimension(axis.id)}
                   onMouseLeave={() => setHoveredDimension(null)}
                   onClick={() => onSelect(displaySignal.id)}
-                  className="grid w-full grid-cols-[1fr_auto] items-end gap-x-2 gap-y-1 rounded-md px-2.5 py-2 text-left transition-colors hover:bg-sunken aria-pressed:bg-accent-soft"
+                  className="grid w-full grid-cols-[1fr_auto] items-end gap-x-2 gap-y-1 rounded-[3px] border-l-2 border-transparent px-2.5 py-2 text-left transition-colors duration-150 hover:bg-paper/70 aria-pressed:border-accent aria-pressed:bg-paper"
                 >
-                  <span className="flex items-center gap-1.5 text-[11px] text-muted">
-                    <span>{axis.label}</span>
+                  <span className="flex items-center gap-1.5 text-[11px] text-faint">
+                    <span className={active ? 'font-medium text-accent' : ''}>{axis.label}</span>
                     {extraCount > 0 && (
                       <span className="text-[10px] text-faint">· 共 {axis.signals.length} 种</span>
                     )}
@@ -189,9 +190,9 @@ export function PreferenceProfile({
                     {Math.round(displayRatio * 100)}%
                   </span>
                   <span className="truncate text-sm font-medium text-ink">{displaySignal.label}</span>
-                  <span className="col-span-2 mt-1 block h-1 w-full overflow-hidden rounded-full bg-sunken">
+                  <span className="col-span-2 mt-1 block h-[2px] w-full overflow-hidden bg-line">
                     <span
-                      className="block h-full rounded-full bg-accent/70 transition-all"
+                      className={`block h-full transition-all duration-200 ${active ? 'bg-accent' : 'bg-ink'}`}
                       style={{ width: `${Math.max(4, Math.round(displayRatio * 100))}%` }}
                     />
                   </span>

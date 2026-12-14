@@ -1,6 +1,8 @@
 import { z } from 'zod';
+import { TrialGenerateErrorSchema, TrialGenerateResponseSchema } from './schemas.js';
 
-export const ProviderIdSchema = z.enum(['gemini', 'anthropic', 'openai', 'openrouter']);
+export const DirectProviderIdSchema = z.enum(['gemini', 'anthropic', 'openai', 'openrouter']);
+export const ProviderIdSchema = z.enum([...DirectProviderIdSchema.options, 'trial']);
 export type ProviderId = z.infer<typeof ProviderIdSchema>;
 
 export const ModelRoleSchema = z.enum(['parse', 'compile']);
@@ -11,6 +13,7 @@ export const ProviderConfigSchema = z.object({
   baseUrl: z.string().url(),
   apiKey: z.string(),
   model: z.string(),
+  trialRole: ModelRoleSchema.optional(),
   /** Optional USD prices per million tokens, used only to show cost estimates. */
   inputPricePerMTok: z.number().nonnegative().optional(),
   outputPricePerMTok: z.number().nonnegative().optional(),
@@ -47,6 +50,7 @@ export const PROVIDER_META: Record<
     defaultBaseUrl: 'https://openrouter.ai/api/v1',
     modelHint: 'google/gemini-3.8-flash',
   },
+  trial: { label: '好友试用', defaultBaseUrl: '', modelHint: '' },
 };
 
 export function defaultProviderConfig(provider: ProviderId): ProviderConfig {
@@ -140,6 +144,17 @@ function buildPingRequest(config: ProviderConfig): { url: string; init: RequestI
           }),
         },
       };
+    case 'trial':
+      return {
+        url: `${base}/v1/generate`,
+        init: {
+          method: 'POST',
+          headers: { ...json, authorization: `Bearer ${config.apiKey}` },
+          body: JSON.stringify({
+            role: config.trialRole, model: config.model, system: '', text: PING_PROMPT, maxOutputTokens: 16,
+          }),
+        },
+      };
   }
 }
 
@@ -179,9 +194,18 @@ export async function testProviderConnection(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const res = await fetch(url, { ...init, signal: controller.signal });
+    const res = await fetch(url, { ...init, signal: controller.signal, ...(config.provider === 'trial' ? { redirect: 'error' } : {}) });
     const latencyMs = Date.now() - started;
     if (res.ok) {
+      if (config.provider === 'trial') {
+        const body: unknown = await res.json();
+        const failure = TrialGenerateErrorSchema.safeParse(body);
+        if (failure.success) return { ok: false, latencyMs: Date.now() - started, message: failure.data.error.message };
+        if (!TrialGenerateResponseSchema.safeParse(body).success) {
+          return { ok: false, latencyMs: Date.now() - started, message: '试用服务返回了无法读取的模型结果。' };
+        }
+        return { ok: true, latencyMs: Date.now() - started, message: '连接成功' };
+      }
       return { ok: true, latencyMs, message: `连接成功 · ${latencyMs}ms` };
     }
     const body = await res.text();

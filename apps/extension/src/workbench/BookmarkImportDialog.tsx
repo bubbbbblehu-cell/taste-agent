@@ -137,7 +137,7 @@ export function BookmarkImportDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/20 p-6">
-      <div className="flex max-h-[80vh] w-full max-w-[640px] flex-col rounded-lg border border-line bg-paper">
+      <div className="flex max-h-[80vh] w-full max-w-[640px] flex-col rounded-[3px] border border-strong bg-paper">
         <div className="border-b border-line px-7 py-5">
           <div className="text-[11px] font-medium uppercase tracking-[0.08em] text-faint">
             {step === 'folders' ? '第 1 步 / 2' : '第 2 步 / 2'}
@@ -156,7 +156,7 @@ export function BookmarkImportDialog({ onClose }: { onClose: () => void }) {
                 {rows.map((folder) => (
                   <li key={folder.id}>
                     <div
-                      className="flex items-center gap-2 rounded-md py-1.5 pr-3 hover:bg-sunken"
+                      className="flex items-center gap-2 rounded-[3px] py-1.5 pr-3 hover:bg-sunken"
                       style={{ paddingLeft: 12 + folder.depth * 18 }}
                     >
                       <button
@@ -197,7 +197,7 @@ export function BookmarkImportDialog({ onClose }: { onClose: () => void }) {
                   <li key={c.canonicalUrl}>
                     <label
                       className={[
-                        'flex items-center gap-3 rounded-md px-3 py-2 text-[13px]',
+                        'flex items-center gap-3 rounded-[3px] px-3 py-2 text-[13px]',
                         disabled ? 'cursor-default' : 'cursor-pointer hover:bg-sunken',
                       ].join(' ')}
                     >

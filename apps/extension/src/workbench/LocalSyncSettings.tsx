@@ -67,11 +67,17 @@ export function LocalSyncSettings() {
   const status = useLiveQuery(async () => (await db.settings.get(SYNC_STATUS_KEY))?.value as
     { message: string; error?: boolean } | undefined);
   const capsules = useLiveQuery(() => db.capsules.orderBy('name').toArray(), [], []);
+  const assets = useLiveQuery(() => db.assets.toArray(), [], []);
   const [selected, setSelected] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [paths, setPaths] = useState<McpPaths>({});
   const capsule = capsules.find(({ id }) => id === selected) ?? capsules[0];
+  const capsuleMembers = capsule
+    ? capsule.assetIds
+        .map((id) => assets.find((a) => a.id === id))
+        .filter((a): a is NonNullable<typeof a> => !!a)
+    : [];
 
   useEffect(() => {
     void db.settings.get(MCP_PATH_KEY).then((record) => {
@@ -160,8 +166,8 @@ export function LocalSyncSettings() {
             {!capsule && <option value="">暂无胶囊</option>}
             {capsules.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
           </select>
-          <Button disabled={!capsule} onClick={() => capsule && download('TASTE.md', tasteMarkdown(capsule))}>下载 TASTE.md</Button>
-          <Button disabled={!capsule} onClick={() => capsule && download('SKILL.md', skillMarkdown(capsule))}>下载 SKILL.md</Button>
+          <Button disabled={!capsule} onClick={() => capsule && download('TASTE.md', tasteMarkdown(capsule, capsuleMembers))}>下载 TASTE.md</Button>
+          <Button disabled={!capsule} onClick={() => capsule && download('SKILL.md', skillMarkdown(capsule, capsuleMembers))}>下载 SKILL.md</Button>
         </div>
       </div>
     </section>

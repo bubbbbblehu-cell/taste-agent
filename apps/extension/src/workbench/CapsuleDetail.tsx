@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   PROMPT_TARGET_LABEL,
+  renderHandoffBundle,
   type AssetItem,
   type ConstitutionRule,
   type PromptLanguage,
@@ -131,7 +132,7 @@ function AssetPicker({ capsule, assets, onClose }: { capsule: TasteCapsule; asse
         <div className="grid grid-cols-4 gap-4">
           {candidates.map((a) => (
             <label key={a.id} className="cursor-pointer">
-              <span className={['relative block rounded-md ring-offset-2', picked.has(a.id) ? 'ring-1 ring-ink' : ''].join(' ')}>
+              <span className={['relative block rounded-none ring-offset-2', picked.has(a.id) ? 'ring-1 ring-strong' : ''].join(' ')}>
                 <Thumb blobKey={a.localMedia.coverBlobKey} className="aspect-[16/10] w-full" />
                 <input
                   type="checkbox"
@@ -405,7 +406,7 @@ function ConstitutionPanel({ capsule, members }: { capsule: TasteCapsule; member
 
 function DiffView({ before, after }: { before: string; after: string }) {
   return (
-    <pre className="max-h-[420px] overflow-auto rounded-md border border-line bg-sunken p-3 font-mono text-[11px] leading-5">
+    <pre className="max-h-[420px] overflow-auto rounded-[3px] border border-line bg-sunken p-3 font-mono text-[11px] leading-5">
       {diffLines(before, after).map((line, i) => (
         <div
           key={i}
@@ -419,14 +420,14 @@ function DiffView({ before, after }: { before: string; after: string }) {
   );
 }
 
-function PromptPanel({ capsule }: { capsule: TasteCapsule }) {
+function PromptPanel({ capsule, members }: { capsule: TasteCapsule; members: AssetItem[] }) {
   const [target, setTarget] = useState<PromptTarget>(DEFAULT_TARGET[capsule.primaryMedia]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<Partial<Record<PromptTarget, string[]>>>({});
   const [usage, setUsage] = useState<TokenUsage | null>(null);
   const [viewing, setViewing] = useState<number | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<'prompt' | 'bundle' | null>(null);
   const entry = capsule.compiledPrompts[target];
   const [draft, setDraft] = useState(entry?.content ?? '');
 
@@ -492,8 +493,8 @@ function PromptPanel({ capsule }: { capsule: TasteCapsule }) {
             type="button"
             onClick={() => setTarget(t)}
             className={[
-              '-mb-px border-b pb-2 transition-colors',
-              target === t ? 'border-ink font-medium text-ink' : 'border-transparent text-muted hover:text-ink',
+              '-mb-px border-b-2 pb-2 transition-colors duration-150',
+              target === t ? 'border-accent font-medium text-ink' : 'border-transparent text-faint hover:text-ink',
             ].join(' ')}
           >
             {PROMPT_TARGET_LABEL[t]}
@@ -514,15 +515,26 @@ function PromptPanel({ capsule }: { capsule: TasteCapsule }) {
               variant="ghost"
               onClick={async () => {
                 await navigator.clipboard.writeText(entry.content);
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1500);
+                setCopied('prompt');
+                setTimeout(() => setCopied(null), 1500);
               }}
             >
-              {copied ? '已复制' : '复制'}
+              {copied === 'prompt' ? '已复制' : '复制'}
+            </Button>
+            <Button
+              variant="ghost"
+              title="连同前 3 条标杆作品的审美支点、用户批注与实测 CSS Token 一起复制，贴给 Cursor / Claude Code 效果更稳"
+              onClick={async () => {
+                await navigator.clipboard.writeText(renderHandoffBundle(capsule, target, members));
+                setCopied('bundle');
+                setTimeout(() => setCopied(null), 1500);
+              }}
+            >
+              {copied === 'bundle' ? '已复制交接包' : '复制完整交接包'}
             </Button>
             <select
               aria-label="版本"
-              className="ml-auto h-8 rounded-md border border-line bg-paper px-2 font-mono text-xs outline-none"
+              className="ml-auto h-8 rounded-[3px] border border-line-mid bg-paper px-2 font-mono text-xs outline-none focus:border-strong"
               value={viewing ?? entry.version}
               onChange={(e) => {
                 const v = Number(e.target.value);
@@ -594,15 +606,23 @@ function PromptPanel({ capsule }: { capsule: TasteCapsule }) {
 
 // ---------- page ----------
 
-export function CapsuleDetail({ capsuleId, assets, backLabel = '审美胶囊', onBack, onOpenSettings }: {
+export function CapsuleDetail({
+  capsuleId,
+  assets,
+  initialStage = true,
+  backLabel = '审美胶囊',
+  onBack,
+  onOpenSettings,
+}: {
   capsuleId: string;
   assets: AssetItem[];
+  initialStage?: boolean;
   backLabel?: string;
   onBack: () => void;
   onOpenSettings: () => void;
 }) {
   const capsule = useLiveQuery(() => db.capsules.get(capsuleId), [capsuleId]);
-  const [stage, setStage] = useState(false);
+  const [stage, setStage] = useState(initialStage);
   const stageTrigger = useRef<HTMLButtonElement | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -616,11 +636,25 @@ export function CapsuleDetail({ capsuleId, assets, backLabel = '审美胶囊', o
 
   return (
     <>
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+      <div className="mb-8 flex flex-wrap items-center justify-between gap-3">
         <button type="button" className="text-xs text-muted hover:text-ink" onClick={onBack}>← {backLabel}</button>
-        <div role="group" aria-label="胶囊视图" className="flex gap-px rounded-md bg-sunken p-0.5">
-          <Button aria-pressed={!stage} variant="ghost" className="aria-pressed:bg-paper aria-pressed:text-ink" onClick={() => setStage(false)}>工作台</Button>
-          <Button aria-pressed={stage} variant="ghost" className="aria-pressed:bg-paper aria-pressed:text-ink" onClick={() => setStage(true)}>作品舞台</Button>
+        <div role="group" aria-label="胶囊视图" className="flex gap-0.5 rounded-[3px] border border-line bg-paper p-0.5">
+          <Button
+            aria-pressed={stage}
+            variant="ghost"
+            className="h-7 rounded-[2px] border border-transparent px-3 text-xs text-muted hover:bg-transparent hover:text-ink aria-pressed:bg-stage aria-pressed:font-medium aria-pressed:text-ink"
+            onClick={() => setStage(true)}
+          >
+            作品舞台
+          </Button>
+          <Button
+            aria-pressed={!stage}
+            variant="ghost"
+            className="h-7 rounded-[2px] border border-transparent px-3 text-xs text-muted hover:bg-transparent hover:text-ink aria-pressed:bg-stage aria-pressed:font-medium aria-pressed:text-ink"
+            onClick={() => setStage(false)}
+          >
+            工作台
+          </Button>
         </div>
       </div>
       {stage && (
@@ -634,12 +668,12 @@ export function CapsuleDetail({ capsuleId, assets, backLabel = '审美胶囊', o
           onOpenWorkbench={() => setStage(false)}
         />
       )}
-      <div hidden={stage}>
+      <div hidden={stage} className="rounded-[3px] border border-line bg-paper p-8 lg:p-10">
         <header className="mb-10 flex items-start justify-between gap-8">
           <div className="min-w-0 flex-1 space-y-2">
             <BlurField
               value={capsule.name}
-              className="w-full bg-transparent text-2xl font-semibold tracking-tight outline-none"
+              className="w-full bg-transparent text-[26px] font-bold leading-[1.2] tracking-[-0.015em] text-ink outline-none"
               onSave={(name) => name.trim() && updateCapsuleMeta(capsule.id, { name: name.trim() })}
             />
             <BlurField
@@ -658,7 +692,7 @@ export function CapsuleDetail({ capsuleId, assets, backLabel = '审美胶囊', o
         <div className="grid grid-cols-[200px_minmax(0,1fr)_minmax(0,1.1fr)] gap-10">
           <AssetPool capsule={capsule} members={members} assets={assets} onOpen={setOpenId} />
           <ConstitutionPanel capsule={capsule} members={members} />
-          <PromptPanel key={capsule.id} capsule={capsule} />
+          <PromptPanel key={capsule.id} capsule={capsule} members={members} />
         </div>
       </div>
 

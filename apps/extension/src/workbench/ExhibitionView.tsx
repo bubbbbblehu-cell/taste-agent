@@ -21,7 +21,7 @@ import { Button, Swatch, Thumb, hostOf } from './ui';
 
 const EVIDENCE_PAGE = 5;
 const noteCount = (asset: AssetItem) => Number(!!(asset.userNote?.likes?.trim() || asset.userNote?.dislikes?.trim()));
-const evidenceClass = 'min-w-0 rounded-md border border-line bg-sunken/55 p-5 sm:p-6';
+const evidenceClass = 'min-w-0 rounded-[3px] border border-line bg-paper p-6 sm:p-7';
 type OpenAsset = (id: string, trigger: HTMLButtonElement) => void;
 
 function EvidencePanel({
@@ -58,7 +58,7 @@ function EvidencePanel({
         {alternatives.length > 1 && (
           <select
             aria-label="同维度特征"
-            className="max-w-full rounded-md border border-line bg-paper px-2 py-1 text-xs text-ink outline-none focus:border-ink/40"
+            className="max-w-full rounded-[3px] border border-line-mid bg-paper px-2 py-1 text-xs text-ink outline-none focus:border-strong"
             value={signal.id}
             onChange={(event) => onSelect(event.target.value)}
           >
@@ -87,15 +87,15 @@ function EvidencePanel({
                 {id ? (
                   <button
                     type="button"
-                    className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-line bg-paper px-2 py-1 text-xs text-ink transition-colors hover:border-ink/40"
+                    className="inline-flex max-w-full items-center gap-1.5 rounded-[3px] border border-line-mid bg-paper px-2 py-1 text-xs text-ink transition-colors duration-150 hover:border-strong"
                     onClick={() => onOpenCapsule(id)}
                   >
                     <span className="truncate">{group.label}</span>
-                    <span className="font-mono text-muted">{group.count}</span>
+                    <span className="font-mono text-faint">{group.count}</span>
                     <span aria-hidden="true" className="text-[10px] text-faint">↗</span>
                   </button>
                 ) : (
-                  <span className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-dashed border-line bg-sunken px-2 py-1 text-xs text-muted">
+                  <span className="inline-flex max-w-full items-center gap-1.5 rounded-[3px] border border-dashed border-line-mid bg-paper px-2 py-1 text-xs text-muted">
                     <span className="truncate">{group.label}</span>
                     <span className="font-mono">{group.count}</span>
                   </span>
@@ -266,7 +266,8 @@ export function ExhibitionView({
     visibleSignals.find((signal) => signal.id === selectedId) ??
     data.axes.find((axis) => axis.signal)?.signal;
   const opened = assets.find((asset) => asset.id === openId);
-  const controlClass = 'aria-pressed:bg-paper aria-pressed:text-ink';
+  const controlClass =
+    'h-7 rounded-[2px] border border-transparent px-3 text-xs text-muted hover:bg-transparent hover:text-ink aria-pressed:bg-stage aria-pressed:font-medium aria-pressed:text-ink';
   const showAsset: OpenAsset = (id, element) => {
     trigger.current = element;
     setOpenId(id);
@@ -283,17 +284,17 @@ export function ExhibitionView({
     <>
       <header className="mb-8 flex flex-wrap items-end justify-between gap-5 border-b border-line pb-6">
         <div>
-          <h1 className="text-[clamp(2rem,4.5vw,3.75rem)] leading-[1.14] font-semibold tracking-[-0.055em]">
+          <h1 className="font-display text-[clamp(2rem,3.4vw,2.75rem)] leading-[1.15] font-extrabold tracking-[-0.02em] text-ink">
             审美展厅
           </h1>
-          <p className="mt-3 text-sm text-muted">
+          <p className="mt-2.5 text-[13px] text-muted">
             {data.analyzed.length} 件已解析作品 · {data.groups.filter((group) => group.capsuleId).length} 个相关胶囊 · {data.analyzed.filter(noteCount).length} 件有批注
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <select
             aria-label="素材范围"
-            className="h-9 max-w-[220px] rounded-md border border-line bg-paper px-3 text-[13px] outline-none focus:border-ink/40"
+            className="h-8 max-w-[220px] rounded-[3px] border border-line-mid bg-paper px-3 text-[13px] outline-none focus:border-strong"
             value={effectiveScopeId}
             onChange={(event) => {
               setScopeId(event.target.value);
@@ -308,7 +309,7 @@ export function ExhibitionView({
               </option>
             ))}
           </select>
-          <div role="group" aria-label="展厅视图" className="flex gap-px rounded-md bg-sunken p-0.5">
+          <div role="group" aria-label="展厅视图" className="flex gap-0.5 rounded-[3px] border border-line bg-paper p-0.5">
             <Button
               variant="ghost"
               className={controlClass}

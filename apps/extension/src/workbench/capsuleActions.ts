@@ -1,4 +1,5 @@
 import {
+  PROMPT_TARGET_LABEL,
   appendPromptVersion,
   compileTargetPrompt,
   distillConstitution,
@@ -14,7 +15,7 @@ import {
   type TasteCapsule,
   type TokenUsage,
 } from '@taste-agent/core';
-import { db, getModelSettings } from '../storage/db';
+import { db, getModelSettings, recordTokenUsage } from '../storage/db';
 
 export type RuleKind = 'principles' | 'antiPatterns';
 
@@ -143,11 +144,22 @@ async function compileConfig() {
   return config;
 }
 
-export async function proposeCapsules(): Promise<{ proposals: CapsuleProposal[]; usage: TokenUsage }> {
+export async function proposeCapsules(
+  scope: 'unassigned' | 'all' = 'unassigned'
+): Promise<{ proposals: CapsuleProposal[]; usage: TokenUsage }> {
   const config = await compileConfig();
-  const assets = await db.assets.filter((a) => a.status === 'ready' && a.capsuleIds.length === 0).toArray();
+  const assets = await db.assets
+    .filter((a) => a.status === 'ready' && (scope === 'all' || a.capsuleIds.length === 0))
+    .toArray();
   const existing = await db.capsules.toArray();
-  return suggestCapsules(config, assets, existing);
+  const res = await suggestCapsules(config, assets, existing);
+  await recordTokenUsage({
+    operation: 'group',
+    label: `${scope === 'all' ? '全库发现分组' : '智能分组建议'}（${assets.length} 条）`,
+    config,
+    usage: res.usage,
+  }).catch(() => undefined);
+  return res;
 }
 
 export async function distillCapsule(
@@ -158,6 +170,13 @@ export async function distillCapsule(
   if (!capsule) throw new Error('胶囊不存在');
   const members = await membersOf(capsule);
   const { constitution, ...result } = await distillConstitution(config, capsule, members);
+  await recordTokenUsage({
+    operation: 'distill',
+    label: capsule.name,
+    config,
+    usage: result.usage,
+    capsuleId: capsule.id,
+  }).catch(() => undefined);
   const latest = (await db.capsules.get(capsuleId)) ?? capsule;
   // Rules pinned or written while the request was in flight must survive too.
   const keptLate = (kind: RuleKind) =>
@@ -187,6 +206,13 @@ export async function compileCapsuleTarget(
   if (!capsule) throw new Error('胶囊不存在');
   if (!hasConstitution(capsule)) throw new Error('请先提炼审美宪法');
   const { content, usage, warnings } = await compileTargetPrompt(config, capsule, await membersOf(capsule), target, language);
+  await recordTokenUsage({
+    operation: 'compile',
+    label: `${capsule.name} · ${PROMPT_TARGET_LABEL[target]}`,
+    config,
+    usage,
+    capsuleId: capsule.id,
+  }).catch(() => undefined);
   await savePromptVersion(capsuleId, target, content, { userEdited: false, language });
   return { usage, warnings };
 }

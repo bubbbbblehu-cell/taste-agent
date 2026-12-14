@@ -25,6 +25,27 @@ export async function deleteAsset(asset: AssetItem): Promise<void> {
   await removeAssetData(asset);
 }
 
+export async function deleteAssets(assets: AssetItem[]): Promise<void> {
+  if (assets.length === 0) return;
+  const ids = new Set(assets.map((a) => a.id));
+  const blobKeys = new Set<string>();
+  for (const asset of assets) {
+    for (const k of asset.localMedia.frameBlobKeys ?? []) blobKeys.add(k);
+    if (asset.localMedia.coverBlobKey) blobKeys.add(asset.localMedia.coverBlobKey);
+  }
+  await db.transaction('rw', [db.assets, db.blobs, db.capsules, db.analysis], async () => {
+    if (blobKeys.size > 0) await db.blobs.bulkDelete([...blobKeys]);
+    await db.assets.bulkDelete([...ids]);
+    await db.analysis.bulkDelete([...ids]);
+    await db.capsules
+      .filter((c) => c.assetIds.some((id) => ids.has(id)))
+      .modify((c) => {
+        c.assetIds = c.assetIds.filter((id) => !ids.has(id));
+        c.distilledAssetIds = c.distilledAssetIds.filter((id) => !ids.has(id));
+      });
+  });
+}
+
 export async function recollectAsset(asset: AssetItem): Promise<void> {
   await removeAssetData(asset);
   await db.queue.put({

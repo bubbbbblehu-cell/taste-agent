@@ -12,6 +12,7 @@ import {
   db,
   getAnalysisPause,
   getModelSettings,
+  recordTokenUsage,
   setAnalysisPause,
   type AnalysisJob,
   type AnalysisRun,
@@ -91,13 +92,21 @@ async function analyzeOne(config: ProviderConfig, job: AnalysisJob): Promise<voi
       } satisfies AssetItem)
     );
     await addRunUsage(result.usage.inputTokens, result.usage.outputTokens);
+    await recordTokenUsage({
+      operation: 'analyze',
+      label: asset.title,
+      config,
+      usage: result.usage,
+      assetId: asset.id,
+    }).catch(() => undefined);
     await db.analysis.update(job.assetId, { status: 'done', finishedAt: new Date().toISOString() });
   } catch (err) {
     if (err instanceof ModelCallError && err.kind === 'auth') {
       // A rejected key fails every item the same way: stop instead of burning through the queue.
       await db.assets.update(asset.id, { status: job.previousStatus });
       await db.analysis.update(job.assetId, { status: 'queued' });
-      await setAnalysisPause({ paused: true, reason: `模型拒绝了请求：${err.message}。请在设置页检查解析模型的 API Key。` });
+      const next = config.provider === 'trial' ? '请在设置页检查试用码。' : '请在设置页检查解析模型的 API Key。';
+      await setAnalysisPause({ paused: true, reason: `模型拒绝了请求：${err.message}。${next}` });
       throw new QueueStopped();
     }
     const message = err instanceof Error ? err.message : String(err);
@@ -130,6 +139,7 @@ export async function runAnalysisQueue(): Promise<void> {
   }
   running = true;
   rerunRequested = false;
+  let trialActivity: ReturnType<typeof setInterval> | undefined;
   try {
     await db.analysis.where('status').equals('running').modify({ status: 'queued' });
     const pending = await db.analysis.where('status').equals('queued').count();
@@ -141,6 +151,10 @@ export async function runAnalysisQueue(): Promise<void> {
       return;
     }
     await browser.alarms.create(ANALYSIS_ALARM, { periodInMinutes: 1 });
+    // A trial response can stream for longer than Chrome's idle limit. Keep the worker active only while this queue is running.
+    if (config.provider === 'trial') {
+      trialActivity = setInterval(() => void browser.runtime.getPlatformInfo().catch(() => undefined), 20_000);
+    }
 
     const claimed = new Set<string>();
     let stopped = false;
@@ -164,6 +178,7 @@ export async function runAnalysisQueue(): Promise<void> {
     };
     await Promise.all(Array.from({ length: CONCURRENCY }, worker));
   } finally {
+    clearInterval(trialActivity);
     await browser.alarms.clear(ANALYSIS_ALARM);
     running = false;
     if (rerunRequested) void runAnalysisQueue();

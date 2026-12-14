@@ -20,13 +20,15 @@ export async function saveCapture(
   media: MediaBlobRecord[],
   capsuleId?: string,
   updateExisting = false,
-): Promise<{ asset: AssetItem; duplicate: boolean }> {
+  replaceMedia = false,
+): Promise<{ asset: AssetItem; duplicate: boolean; refreshed?: boolean }> {
   const result = await db.transaction('rw', db.assets, db.blobs, db.capsules, async () => {
     const existing = await db.assets.where('canonicalUrl').equals(input.canonicalUrl).first();
-    if (existing && !updateExisting) return { asset: existing, duplicate: true };
+    if (existing && !updateExisting && !replaceMedia) return { asset: existing, duplicate: true };
     const capsule = capsuleId ? await db.capsules.get(capsuleId) : undefined;
     if (capsuleId && !capsule) throw new Error('所选胶囊已删除，请重新选择');
-    const replace = !existing || existing.status === 'needs_manual';
+    const refreshing = !!existing && replaceMedia && existing.status !== 'needs_manual';
+    const replace = !existing || existing.status === 'needs_manual' || refreshing;
     const records = replace && existing
       ? media.map((record, index) => ({ ...record, key: `${existing.id}:frame:${index}` }))
       : media;
@@ -34,8 +36,19 @@ export async function saveCapture(
       coverBlobKey: records[0]?.key,
       frameBlobKeys: records.map(({ key }) => key),
     } : existing.localMedia;
+    const merged = refreshing
+      ? {
+          ...existing,
+          title: input.title || existing.title,
+          sourceUrl: input.sourceUrl ?? existing.sourceUrl,
+          rawWebTokens: input.rawWebTokens ?? existing.rawWebTokens,
+          capturedAt: input.capturedAt,
+        }
+      : replace
+        ? { ...existing, ...input, id: existing?.id ?? input.id }
+        : existing;
     const asset = AssetItemSchema.parse({
-      ...(replace ? { ...existing, ...input, id: existing?.id ?? input.id } : existing),
+      ...merged,
       localMedia,
       userNote: input.userNote ?? existing?.userNote,
       capsuleIds: [...new Set([...(existing?.capsuleIds ?? []), ...(capsule ? [capsule.id] : [])])],
@@ -46,9 +59,12 @@ export async function saveCapture(
         updatedAt: new Date().toISOString(),
       });
     }
+    if (refreshing) {
+      await db.blobs.where('key').startsWith(`${existing.id}:frame:`).delete();
+    }
     if (replace && records.length) await db.blobs.bulkPut(records);
     await db.assets.put(asset);
-    return { asset, duplicate: !replace };
+    return { asset, duplicate: !replace, refreshed: refreshing || undefined };
   });
   if (!result.duplicate) {
     try {

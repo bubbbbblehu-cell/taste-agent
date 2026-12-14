@@ -1,9 +1,15 @@
 import type { AssetItem } from '@taste-agent/core';
 import { ANALYSIS_RUN_KEY, db, setAnalysisPause, type AnalysisRun } from '../storage/db';
 
-/** Assets that have media to look at and are not already being analyzed. */
+/** Videos with only a cover image must capture a multi-frame Storyboard before analysis. */
+export function needsVideoKeyframes(asset: AssetItem): boolean {
+  return asset.mediaType === 'video' && (asset.localMedia.frameBlobKeys?.length ?? 0) < 2;
+}
+
+/** Assets that have sufficient media to look at and are not already being analyzed. */
 export function canAnalyze(asset: AssetItem): boolean {
   if (asset.status === 'needs_manual' || asset.status === 'analyzing') return false;
+  if (needsVideoKeyframes(asset)) return false;
   return !!(asset.localMedia.coverBlobKey || asset.localMedia.frameBlobKeys?.length);
 }
 

@@ -33,7 +33,7 @@ export function AnalysisBar() {
         : '正在解析';
 
   return (
-    <div className="mb-8 border-t border-line pt-4">
+    <div className="mb-6 rounded-[3px] border border-line bg-paper px-5 py-3.5">
       <div className="flex items-center justify-between gap-6">
         <div className="min-w-0 text-[13px]">
           <span className="font-medium">{title}</span>
@@ -58,7 +58,7 @@ export function AnalysisBar() {
       {pause.paused && pause.reason && <p className="mt-2 text-xs leading-5 text-accent">{pause.reason}</p>}
       <div className="mt-4 h-px w-full bg-line">
         <div
-          className={['h-px transition-[width] duration-500', active.length ? 'bg-ink' : 'bg-ink/25'].join(' ')}
+          className={['h-px transition-[width] duration-300', active.length ? 'bg-ink' : 'bg-ink/25'].join(' ')}
           style={{ width: `${Math.round(progress * 100)}%` }}
         />
       </div>

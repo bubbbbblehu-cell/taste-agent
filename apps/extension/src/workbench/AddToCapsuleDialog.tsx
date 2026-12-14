@@ -33,7 +33,7 @@ export function AddToCapsuleDialog({ assets, onClose }: { assets: AssetItem[]; o
   };
 
   const option = (id: string, label: string, hint?: string) => (
-    <label key={id} className="flex cursor-pointer items-center gap-3 rounded-md px-3 py-2 text-[13px] hover:bg-sunken">
+    <label key={id} className="flex cursor-pointer items-center gap-3 rounded-[3px] px-3 py-2 text-[13px] hover:bg-sunken">
       <input
         type="radio"
         name="capsule"

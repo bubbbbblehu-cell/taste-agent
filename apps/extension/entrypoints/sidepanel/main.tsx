@@ -2,16 +2,20 @@ import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
+  DEFAULT_HARVEST_FILTER_SETTINGS,
+  DEFAULT_HARVEST_SKIP_KEYWORDS,
   HarvestLimitSchema,
   SOCIAL_PLATFORM_LABEL,
+  canonicalizeUrl,
   detectSocialPlatform,
+  parseKeywordInput,
   type HarvestCommand,
   type QuickCaptureRequest,
   type SocialPlatform,
 } from '@taste-agent/core';
 import '@/src/workbench/styles.css';
 import { Button, inputClass, textareaClass, Thumb } from '@/src/workbench/ui';
-import { db } from '@/src/storage/db';
+import { db, getHarvestFilterSettings, saveHarvestFilterSettings } from '@/src/storage/db';
 import { getActivePage, type CurrentPage } from '@/src/collectors/activeTab';
 import { collectionPlatform, PLATFORM_PAGES } from '@/src/harvest/platforms';
 import { DEFAULT_HARVEST_LIMIT, HARVEST_LIMITS, HARVEST_STATE_KEY, type HarvestState } from '@/src/harvest/types';
@@ -35,7 +39,7 @@ function useActivePage(): CurrentPage | undefined {
     let query = 0;
     const refresh = () => {
       const id = ++query;
-      void getActivePage()
+      void getActivePage(true)
         .then((next) => {
           if (mounted && id === query) setPage(next);
         })
@@ -59,6 +63,81 @@ function useActivePage(): CurrentPage | undefined {
 }
 
 const SOCIAL_SHORTCUTS: SocialPlatform[] = ['xiaohongshu', 'x', 'instagram'];
+
+function HarvestKeywordFilter() {
+  const filter = useLiveQuery(getHarvestFilterSettings, [], DEFAULT_HARVEST_FILTER_SETTINGS);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [saved, setSaved] = useState(false);
+
+  const openEditor = () => {
+    setDraft(filter.keywords.join('、'));
+    setSaved(false);
+    setEditing((prev) => !prev);
+  };
+
+  const saveKeywords = async () => {
+    const keywords = parseKeywordInput(draft);
+    await saveHarvestFilterSettings({ enabled: filter.enabled, keywords });
+    setSaved(true);
+    setEditing(false);
+  };
+
+  const resetDefaults = async () => {
+    const keywords = [...DEFAULT_HARVEST_SKIP_KEYWORDS];
+    setDraft(keywords.join('、'));
+    await saveHarvestFilterSettings({ enabled: filter.enabled, keywords });
+    setSaved(true);
+  };
+
+  return (
+    <div className="mt-3 rounded-[3px] border border-line bg-sunken px-2.5 py-2">
+      <div className="flex items-center justify-between gap-2">
+        <label className="flex cursor-pointer items-center gap-2 text-xs text-ink">
+          <input
+            type="checkbox"
+            className="accent-[var(--color-ink)]"
+            checked={filter.enabled}
+            onChange={(e) => void saveHarvestFilterSettings({ ...filter, enabled: e.target.checked })}
+          />
+          <span>跳过非审美关键词（{filter.keywords.length}）</span>
+        </label>
+        <button
+          type="button"
+          className="text-[11px] text-muted underline-offset-2 hover:text-ink hover:underline"
+          onClick={openEditor}
+        >
+          {editing ? '收起' : '编辑词库'}
+        </button>
+      </div>
+      {editing && (
+        <div className="mt-2 space-y-2">
+          <textarea
+            rows={3}
+            aria-label="跳过关键词列表"
+            className={`${textareaClass} text-xs leading-5`}
+            placeholder="用逗号、顿号或换行分隔，例如：招聘、教程、干货"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+          />
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              className="text-[11px] text-muted hover:text-ink"
+              onClick={() => void resetDefaults()}
+            >
+              恢复默认
+            </button>
+            <Button variant="primary" className="h-7 px-2.5 text-xs" onClick={() => void saveKeywords()}>
+              保存词库
+            </Button>
+          </div>
+        </div>
+      )}
+      {saved && !editing && <p className="mt-1 text-[11px] text-ok">跳过词库已更新</p>}
+    </div>
+  );
+}
 
 function HarvestControls({ page }: { page?: CurrentPage }) {
   const [state, setState] = useState<HarvestState>();
@@ -156,8 +235,10 @@ function HarvestControls({ page }: { page?: CurrentPage }) {
       {platform && !working && (
         <>
           <p className="my-2 text-xs leading-5 text-muted">
-            {PLATFORM_PAGES[platform].hint}
-            {platform === 'xiaohongshu' ? '（未在收藏标签时会自动切换）' : ''}。每次滚动间隔 1.5–3.5 秒。
+            {platform === 'xiaohongshu' && page && /^\/board\/[0-9a-f]+/i.test(new URL(page.url).pathname)
+              ? '当前在小红书收藏专辑页，收割时会自动按专辑名记录来源分类；遇到视频会自动展开弹窗连拍 6 帧拼图。'
+              : `${PLATFORM_PAGES[platform].hint}${platform === 'xiaohongshu' ? '（未在收藏标签时会自动切换；遇到视频会自动展开弹窗连拍 6 帧拼图）' : ''}。`}
+            每次滚动间隔 1.5–3.5 秒。
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <label className="flex items-center gap-2 text-xs text-muted">
@@ -176,6 +257,7 @@ function HarvestControls({ page }: { page?: CurrentPage }) {
               开始收割
             </Button>
           </div>
+          <HarvestKeywordFilter />
         </>
       )}
 
@@ -240,20 +322,32 @@ function QuickCapture({ page }: { page: CurrentPage }) {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const capsules = useLiveQuery(() => db.capsules.orderBy('name').toArray(), [], []);
+  const existingAsset = useLiveQuery(async () => {
+    const canonical = canonicalizeUrl(page.url);
+    return canonical ? db.assets.where('canonicalUrl').equals(canonical).first() : undefined;
+  }, [page.url]);
+  const canRefresh = !!existingAsset && existingAsset.mediaType === 'website' && !detectSocialPlatform(page.url);
 
-  async function save(): Promise<void> {
+  async function save(refreshMedia = false): Promise<void> {
     setBusy(true);
     setMessage('');
     try {
-      const result = await send<{ duplicate: boolean }>({
+      const result = await send<{ duplicate: boolean; refreshed?: boolean }>({
         type: 'capture:quick',
         tabId: page.tabId,
         url: page.url,
         likes,
         dislikes,
         capsuleId: capsuleId || undefined,
+        ...(refreshMedia ? { refreshMedia: true } : {}),
       });
-      setMessage(result.duplicate ? '素材已在库中，已保存本次填写' : '已收录');
+      setMessage(
+        result.refreshed
+          ? '已覆盖更新当前页截图与样式（原有胶囊与批注已保留）'
+          : result.duplicate
+            ? '素材已在库中，已保存本次填写'
+            : '已收录'
+      );
       setLikes('');
       setDislikes('');
       setCapsule('');
@@ -308,9 +402,21 @@ function QuickCapture({ page }: { page: CurrentPage }) {
             </option>
           ))}
         </select>
-        <Button type="submit" variant="primary" disabled={busy}>
-          {busy ? '收录中…' : '收录当前标签页'}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" variant={canRefresh ? 'secondary' : 'primary'} disabled={busy}>
+            {busy ? '处理中…' : canRefresh ? '保存批注/胶囊' : '收录当前标签页'}
+          </Button>
+          {canRefresh && (
+            <Button variant="primary" disabled={busy} onClick={() => void save(true)}>
+              {busy ? '截图中…' : '覆盖更新当前页截图与样式'}
+            </Button>
+          )}
+        </div>
+        {canRefresh && !message && (
+          <p className="text-[11px] leading-5 text-muted">
+            该网站已在库中。如果后台抓的截图不完整，点「覆盖更新」即可用你当前看到的画面替换。
+          </p>
+        )}
         {message && (
           <p role="status" className="text-xs leading-5 text-muted">
             {message}
@@ -336,13 +442,13 @@ function SidePanelApp() {
           打开工作台
         </Button>
       </div>
-      <div role="tablist" aria-label="侧边栏模式" className="mt-4 grid grid-cols-2 gap-px rounded-md bg-sunken p-0.5">
+      <div role="tablist" aria-label="侧边栏模式" className="mt-4 grid grid-cols-2 gap-0.5 rounded-[3px] border border-line bg-sunken p-0.5">
         <Button
           role="tab"
           variant="ghost"
           aria-selected={tab === 'capture'}
           aria-pressed={tab === 'capture'}
-          className="h-7 text-xs aria-pressed:bg-paper aria-pressed:text-ink"
+          className="h-7 rounded-[2px] border border-transparent text-xs text-muted hover:bg-transparent hover:text-ink aria-pressed:border-line-mid aria-pressed:bg-paper aria-pressed:text-ink"
           onClick={() => setTab('capture')}
         >
           收录
@@ -352,7 +458,7 @@ function SidePanelApp() {
           variant="ghost"
           aria-selected={tab === 'point'}
           aria-pressed={tab === 'point'}
-          className="h-7 text-xs aria-pressed:bg-paper aria-pressed:text-ink"
+          className="h-7 rounded-[2px] border border-transparent text-xs text-muted hover:bg-transparent hover:text-ink aria-pressed:border-line-mid aria-pressed:bg-paper aria-pressed:text-ink"
           onClick={() => setTab('point')}
         >
           指向对话

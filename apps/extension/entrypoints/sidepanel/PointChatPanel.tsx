@@ -1,7 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import type { PointChatTurn, PointCommand, PointContext, TokenUsage } from '@taste-agent/core';
-import { db } from '@/src/storage/db';
+import {
+  askPointChat,
+  ModelCallError,
+  type PointChatTurn,
+  type PointCommand,
+  type PointContext,
+  type TokenUsage,
+} from '@taste-agent/core';
+import { db, getModelSettings, recordTokenUsage } from '@/src/storage/db';
 import type { CurrentPage } from '@/src/collectors/activeTab';
 import { POINT_CHAT_STATE_KEY, type PointChatSessionState } from '@/src/collectors/pointChatBackground';
 import { Button, Swatch, formatUsage, inputClass, textareaClass } from '@/src/workbench/ui';
@@ -35,19 +42,19 @@ function StyleChips({ context }: { context: PointContext }) {
   return (
     <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
       {s.backgroundColor && (
-        <span className="inline-flex items-center gap-1 rounded border border-line bg-paper px-1.5 py-0.5 font-mono">
+        <span className="inline-flex items-center gap-1 rounded-[2px] border border-line bg-paper px-1.5 py-0.5 font-mono">
           <Swatch hex={s.backgroundColor} size={10} />
           {s.backgroundColor}
         </span>
       )}
       {s.color && (
-        <span className="inline-flex items-center gap-1 rounded border border-line bg-paper px-1.5 py-0.5 font-mono">
+        <span className="inline-flex items-center gap-1 rounded-[2px] border border-line bg-paper px-1.5 py-0.5 font-mono">
           <Swatch hex={s.color} size={10} />
           {s.color}
         </span>
       )}
       {textItems.map((item) => (
-        <span key={item} className="rounded border border-line bg-paper px-1.5 py-0.5 font-mono">
+        <span key={item} className="rounded-[2px] border border-line bg-paper px-1.5 py-0.5 font-mono">
           {item}
         </span>
       ))}
@@ -76,7 +83,7 @@ function RuleSaver({
 
   if (capsules.length === 0) {
     return (
-      <div className="mt-2 rounded-md border border-line bg-sunken/70 p-2.5 text-xs text-muted">
+      <div className="mt-2 rounded-[3px] border border-line bg-sunken p-2.5 text-xs text-muted">
         还没有审美胶囊，请先在工作台创建胶囊。
         <button type="button" className="ml-2 underline" onClick={onCancel}>
           收起
@@ -106,7 +113,7 @@ function RuleSaver({
   }
 
   return (
-    <div className="mt-2 space-y-2 rounded-md border border-line bg-sunken/60 p-2.5">
+    <div className="mt-2 space-y-2 rounded-[3px] border border-line-mid bg-sunken p-2.5">
       <textarea
         rows={2}
         className={`${textareaClass} text-xs leading-5`}
@@ -239,17 +246,40 @@ export function PointChatPanel({ page }: { page?: CurrentPage }) {
     const history: PointChatTurn[] = turns.map(({ role, text: t }) => ({ role, text: t }));
     setTurns((prev) => [...prev, { role: 'user', text }]);
     if (!promptText) setQuestion('');
+    let endpointHost = '';
     try {
-      const res = await sendPoint<{ reply: string; usage?: TokenUsage }>({
-        type: 'point:ask',
-        modelRole,
+      const settings = await getModelSettings();
+      const config = settings[modelRole];
+      if (!config.apiKey.trim() || !config.model.trim()) {
+        throw new Error(
+          config.provider === 'trial'
+            ? '请先在工作台设置页检查试用码'
+            : `请先在工作台设置页填写${modelRole === 'parse' ? '解析模型' : '编译模型'}的 API Key`
+        );
+      }
+      try {
+        endpointHost = new URL(config.baseUrl).host;
+      } catch {
+        endpointHost = config.baseUrl;
+      }
+      const res = await askPointChat(config, {
         context: session.context,
         history,
         question: text,
       });
+      await recordTokenUsage({
+        operation: 'point_chat',
+        label: session.context.pageTitle,
+        config,
+        usage: res.usage,
+      }).catch(() => undefined);
       setTurns((prev) => [...prev, { role: 'assistant', text: res.reply, usage: res.usage }]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (err instanceof ModelCallError && err.kind === 'network' && endpointHost) {
+        setError(`无法连接 ${endpointHost}（${err.message}），请检查网络代理或设置页里的模型接口地址。`);
+      } else {
+        setError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
       setAsking(false);
     }
@@ -281,12 +311,12 @@ export function PointChatPanel({ page }: { page?: CurrentPage }) {
     <section className="mt-5 border-t border-line pt-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-medium">屏幕指向对话</h2>
-        <div role="group" aria-label="对话模型" className="flex gap-px rounded-md bg-sunken p-0.5 text-[11px]">
+        <div role="group" aria-label="对话模型" className="flex gap-0.5 rounded-[3px] border border-line bg-sunken p-0.5 text-[11px]">
           <button
             type="button"
             aria-pressed={modelRole === 'parse'}
             onClick={() => setModelRole('parse')}
-            className="rounded px-2 py-0.5 text-muted transition-colors aria-pressed:bg-paper aria-pressed:text-ink"
+            className="rounded-[2px] px-2 py-0.5 text-muted transition-colors duration-150 aria-pressed:bg-paper aria-pressed:text-ink"
           >
             解析模型
           </button>
@@ -294,7 +324,7 @@ export function PointChatPanel({ page }: { page?: CurrentPage }) {
             type="button"
             aria-pressed={modelRole === 'compile'}
             onClick={() => setModelRole('compile')}
-            className="rounded px-2 py-0.5 text-muted transition-colors aria-pressed:bg-paper aria-pressed:text-ink"
+            className="rounded-[2px] px-2 py-0.5 text-muted transition-colors duration-150 aria-pressed:bg-paper aria-pressed:text-ink"
           >
             编译模型
           </button>
@@ -332,12 +362,12 @@ export function PointChatPanel({ page }: { page?: CurrentPage }) {
       )}
 
       {context && (
-        <div className="mt-4 rounded-md border border-line bg-sunken/50 p-3">
-          <div className="flex items-center justify-between gap-2 text-[11px] text-muted">
+        <div className="mt-4 rounded-[3px] border border-line bg-sunken p-3">
+          <div className="flex items-center justify-between gap-2 text-[11px] text-faint">
             <span>{context.mode === 'element' ? `元素 · ${context.selector ?? context.tagName}` : '局部画面框选'}</span>
             <span className="truncate font-mono">{new URL(context.url).hostname.replace(/^www\./, '')}</span>
           </div>
-          <div className="mt-2 overflow-hidden rounded border border-line bg-paper">
+          <div className="mt-2 overflow-hidden rounded-none border border-line bg-paper">
             <img src={context.imageDataUrl} alt="" className="max-h-44 w-full object-contain" />
           </div>
           <StyleChips context={context} />
@@ -352,7 +382,7 @@ export function PointChatPanel({ page }: { page?: CurrentPage }) {
               type="button"
               disabled={asking}
               onClick={() => void ask(prompt)}
-              className="rounded-md border border-line bg-paper px-2.5 py-1 text-left text-xs text-ink transition-colors hover:border-ink/40 disabled:opacity-40"
+              className="rounded-[3px] border border-line-mid bg-paper px-2.5 py-1 text-left text-xs text-ink transition-colors duration-150 hover:border-strong hover:bg-sunken disabled:opacity-40"
             >
               {prompt}
             </button>
@@ -367,8 +397,8 @@ export function PointChatPanel({ page }: { page?: CurrentPage }) {
               <div
                 className={
                   turn.role === 'user'
-                    ? 'ml-6 rounded-md bg-sunken px-3 py-2 text-xs leading-5 text-ink'
-                    : 'rounded-md border border-line bg-paper px-3 py-2.5 text-xs leading-6 text-ink'
+                    ? 'ml-6 rounded-[3px] bg-sunken px-3 py-2 text-xs leading-5 text-ink'
+                    : 'rounded-[3px] border border-line bg-paper px-3 py-2.5 text-xs leading-6 text-ink'
                 }
               >
                 <p className="whitespace-pre-wrap break-words">{turn.text}</p>
@@ -381,21 +411,21 @@ export function PointChatPanel({ page }: { page?: CurrentPage }) {
                   <button
                     type="button"
                     onClick={() => void saveNote('likes', turn.text)}
-                    className="rounded border border-line bg-paper px-2 py-0.5 text-[11px] text-muted hover:border-ink/40 hover:text-ink"
+                    className="rounded-[3px] border border-line-mid bg-paper px-2 py-0.5 text-[11px] text-muted transition-colors duration-150 hover:border-strong hover:text-ink"
                   >
                     存为喜欢
                   </button>
                   <button
                     type="button"
                     onClick={() => void saveNote('dislikes', turn.text)}
-                    className="rounded border border-line bg-paper px-2 py-0.5 text-[11px] text-muted hover:border-ink/40 hover:text-ink"
+                    className="rounded-[3px] border border-line-mid bg-paper px-2 py-0.5 text-[11px] text-muted transition-colors duration-150 hover:border-strong hover:text-ink"
                   >
                     存为避开
                   </button>
                   <button
                     type="button"
                     onClick={() => setSavingRuleIndex(savingRuleIndex === index ? null : index)}
-                    className="rounded border border-line bg-paper px-2 py-0.5 text-[11px] text-muted hover:border-ink/40 hover:text-ink"
+                    className="rounded-[3px] border border-line-mid bg-paper px-2 py-0.5 text-[11px] text-muted transition-colors duration-150 hover:border-strong hover:text-ink"
                   >
                     加入胶囊规则
                   </button>

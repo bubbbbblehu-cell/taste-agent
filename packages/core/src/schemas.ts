@@ -43,6 +43,14 @@ export const PaletteEntrySchema = z.object({
   weight: z.number().min(0).max(1),
 });
 
+export const SurfaceArchetypeSchema = z.enum([
+  'showcase',
+  'editorial',
+  'product_app',
+  'marketing',
+  'graphic',
+]);
+
 export const AestheticDNASchema = z.object({
   domain: z.enum([
     'web_ui',
@@ -53,6 +61,10 @@ export const AestheticDNASchema = z.object({
     'photography',
     'other',
   ]),
+  /** Page or visual archetype so downstream distillation knows when showcase rules need adaptation. */
+  surfaceArchetype: SurfaceArchetypeSchema.optional(),
+  /** Concrete reason this piece actually works (e.g. relies on a 3D hero vs quiet hairline hierarchy). */
+  aestheticAnchor: z.string().optional(),
   summary: z.string(),
   palette: z.array(PaletteEntrySchema),
   visualTraits: z.object({
@@ -81,12 +93,22 @@ export const RawWebTokensSchema = z.object({
     heading: z.array(z.string()),
     body: z.array(z.string()),
   }),
+  typeScale: z
+    .object({
+      heading: z.string().optional(),
+      subheading: z.string().optional(),
+      body: z.string().optional(),
+    })
+    .optional(),
   colors: z.object({
     background: z.array(z.string()),
     text: z.array(z.string()),
     accent: z.array(z.string()),
   }),
+  borders: z.array(z.string()).optional(),
   radii: z.array(z.string()),
+  containerRadii: z.array(z.string()).optional(),
+  controlRadii: z.array(z.string()).optional(),
   shadows: z.array(z.string()),
   maxWidth: z.string().optional(),
 });
@@ -94,6 +116,47 @@ export const RawWebTokensSchema = z.object({
 export const TokenUsageSchema = z.object({
   inputTokens: z.number().int().nonnegative(),
   outputTokens: z.number().int().nonnegative(),
+});
+
+export const UsageOperationSchema = z.enum([
+  'analyze',
+  'assign',
+  'group',
+  'distill',
+  'compile',
+  'point_chat',
+]);
+
+export const MAX_USAGE_LOG_ENTRIES = 500;
+
+export const UsageLogEntrySchema = z.object({
+  id: z.string(),
+  at: z.string(),
+  operation: UsageOperationSchema,
+  label: z.string().max(240),
+  provider: z.string(),
+  model: z.string(),
+  inputTokens: z.number().int().nonnegative(),
+  outputTokens: z.number().int().nonnegative(),
+  estimatedCostUsd: z.number().nonnegative().optional(),
+  assetId: z.string().optional(),
+  capsuleId: z.string().optional(),
+});
+
+export const UsageTotalsSchema = z.object({
+  calls: z.number().int().nonnegative().default(0),
+  inputTokens: z.number().int().nonnegative().default(0),
+  outputTokens: z.number().int().nonnegative().default(0),
+  estimatedCostUsd: z.number().nonnegative().default(0),
+});
+
+export const TrialGenerateResponseSchema = z.object({ text: z.string(), usage: TokenUsageSchema });
+export const TrialGenerateErrorSchema = z.object({
+  error: z.object({
+    status: z.number().int().min(400).max(599),
+    message: z.string(),
+    retryAfterMs: z.number().positive().optional(),
+  }),
 });
 
 /** Bookkeeping for the single-item analysis; absent until the asset has been analyzed. */
@@ -238,9 +301,13 @@ export type PromptTarget = z.infer<typeof PromptTargetSchema>;
 export type PromptSnapshot = z.infer<typeof PromptSnapshotSchema>;
 export type PromptLanguage = z.infer<typeof PromptLanguageSchema>;
 export type TokenUsageRecord = z.infer<typeof TokenUsageSchema>;
+export type UsageOperation = z.infer<typeof UsageOperationSchema>;
+export type UsageLogEntry = z.infer<typeof UsageLogEntrySchema>;
+export type UsageTotals = z.infer<typeof UsageTotalsSchema>;
 export type AssetAnalysis = z.infer<typeof AssetAnalysisSchema>;
 export type ConstitutionRule = z.infer<typeof ConstitutionRuleSchema>;
 export type CompiledPromptEntry = z.infer<typeof CompiledPromptEntrySchema>;
+export type SurfaceArchetype = z.infer<typeof SurfaceArchetypeSchema>;
 export type AestheticDNA = z.infer<typeof AestheticDNASchema>;
 export type RawWebTokens = z.infer<typeof RawWebTokensSchema>;
 export type AssetItem = z.infer<typeof AssetItemSchema>;

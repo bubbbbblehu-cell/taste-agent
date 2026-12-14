@@ -11,7 +11,7 @@ type Neighbor = { node: KnowledgeNode; count?: number };
 type Branch = { label: string; nodes: Neighbor[] };
 
 const NODE_LABEL = { preference: '偏好', group: '胶囊归属', work: '作品' };
-const DOT = { preference: '#ad482c', group: '#4e6256', work: '#5b5a80' };
+const DOT = { preference: '#E62516', group: '#1A1A1A', work: '#666666' };
 const PAGE_SIZE = 5;
 const HEIGHT = 350;
 
@@ -81,9 +81,9 @@ function BranchColumn({ branch, side, onExplore }: {
                 key={node.id}
                 d={curve}
                 fill="none"
-                stroke={DOT[node.kind]}
-                strokeOpacity={0.55}
-                strokeWidth={count ? Math.min(3, 0.6 + Math.sqrt(count)) : 1}
+                stroke="#CCCCCC"
+                strokeOpacity={0.9}
+                strokeWidth={count ? Math.min(2, 0.75 + Math.sqrt(count) * 0.4) : 1}
                 vectorEffect="non-scaling-stroke"
               />
             );
@@ -97,9 +97,9 @@ function BranchColumn({ branch, side, onExplore }: {
                 aria-label={`展开${NODE_LABEL[node.kind]} ${node.label}`}
                 title={node.label}
                 onClick={() => onExplore(node.id)}
-                className="flex w-full items-center gap-2 border border-line bg-paper px-2.5 py-2.5 text-left hover:border-ink/50 hover:bg-white"
+                className="flex w-full items-center gap-2 rounded-[2px] border border-line bg-stage px-2.5 py-2.5 text-left transition-colors duration-150 hover:border-strong hover:bg-paper"
               >
-                <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: DOT[node.kind] }} />
+                <span aria-hidden="true" className="size-1.5 shrink-0 rounded-[1px]" style={{ backgroundColor: DOT[node.kind] }} />
                 <span className="min-w-0 flex-1 truncate text-xs font-medium">{node.label}</span>
                 {count !== undefined && <span className="shrink-0 font-mono text-[11px] text-muted">{count} 件</span>}
               </button>
@@ -157,7 +157,7 @@ export function KnowledgeGraph({ data, startSignal, trail, onTrail, renderFocus 
           <h2 ref={focusHeading} tabIndex={-1} id="exhibition-graph" className="text-lg font-semibold tracking-tight focus:outline-none">知识图谱</h2>
           <select
             aria-label="从偏好出发"
-            className="h-8 max-w-full rounded-md border border-line bg-paper px-2 text-xs"
+            className="h-8 max-w-full rounded-[3px] border border-line-mid bg-paper px-2 text-xs outline-none focus:border-strong"
             value={focus.kind === 'preference' ? focus.id : ''}
             onChange={(event) => onTrail([event.target.value])}
           >
@@ -175,15 +175,15 @@ export function KnowledgeGraph({ data, startSignal, trail, onTrail, renderFocus 
             </span>
           ))}
         </nav>
-        <div className="mt-4 overflow-x-auto border border-line bg-[#f8f5f0] p-3 sm:p-4">
+        <div className="mt-4 overflow-x-auto rounded-[3px] border border-line bg-paper p-3 sm:p-4">
           <div className="relative min-w-[420px]" style={{ height: HEIGHT + 65 }}>
             <BranchColumn key={`${focus.id}:left`} branch={left} side="left" onExplore={explore} />
             <BranchColumn key={`${focus.id}:right`} branch={right} side="right" onExplore={explore} />
             <div
               aria-live="polite"
               data-graph-focus={focus.kind}
-              className="absolute left-[34%] z-10 w-[32%] -translate-y-1/2 border border-line bg-paper px-3 py-4 text-center"
-              style={{ top: 32 + HEIGHT / 2, borderColor: DOT[focus.kind] }}
+              className="absolute left-[34%] z-10 w-[32%] -translate-y-1/2 rounded-[2px] border border-strong bg-paper px-3 py-4 text-center"
+              style={{ top: 32 + HEIGHT / 2 }}
             >
               <div className="text-[11px] font-medium" style={{ color: DOT[focus.kind] }}>{focusType}</div>
               <div className="mt-1.5 break-words text-base font-semibold tracking-tight">{focus.label}</div>

@@ -3,6 +3,7 @@ import { QUEUE_ALARM, runBookmarkQueue } from '@/src/collectors/bookmarkQueue';
 import { registerContextMenus } from '@/src/collectors/contextMenuCapture';
 import { handlePointCommand, handlePointPicked } from '@/src/collectors/pointChatBackground';
 import type { PickedPayload } from '@/src/collectors/pointPicker';
+import { captureVideoKeyframes } from '@/src/collectors/videoKeyframeCapture';
 import { HarvestCommandSchema, PointCommandSchema, QuickCaptureSchema, HttpUrlSchema } from '@taste-agent/core';
 import { quickCapture } from '@/src/collectors/quickCapture';
 import {
@@ -97,6 +98,9 @@ export default defineBackground(() => {
         sender.url === browser.runtime.getURL('/workbench.html') ||
         sender.url === browser.runtime.getURL('/sidepanel.html');
       if (allowed) return respond(openSocialPlatformTab(message.platform, message.windowId));
+    }
+    if (message.type === 'video:capture_keyframes' && sender.url === browser.runtime.getURL('/workbench.html')) {
+      return respond(captureVideoKeyframes(message.assetId, message.windowId));
     }
     return undefined;
   });

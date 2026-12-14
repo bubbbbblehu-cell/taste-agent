@@ -1,31 +1,64 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Inter", ui-sans-serif, -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  /* Safe display & UI typography (falls back to clean sans-serif, NEVER OS Songti/SimSun) */
+  --font-display: "Source Han Serif Heavy", "Noto Serif SC", "PingFang SC", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: ui-sans-serif, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-sans-serif, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
 
-  --color-paper: #fbfaf8;
-  --color-sunken: #f3f1ee;
-  --color-line: #e8e5e1;
-  --color-ink: #1a1917;
-  --color-muted: #6f6b66;
-  --color-faint: #a19c96;
-  --color-accent: #b4441c;
-  --color-accent-soft: #f6e9e3;
-  --color-ok: #3f7d58;
+  /* Gallery Studio Palette — Warm Museum Paper (#F6F5F2) + Crisp Studio White (#FFFFFF) */
+  --color-stage: #f6f5f2;
+  --color-paper: #ffffff;
+  --color-sunken: #eeede8;
+  --color-line: #e4e2dc;
+  --color-line-mid: #cfcdc6;
+  --color-strong: #1a1a1a;
+  --color-ink: #1a1a1a;
+  --color-muted: #666666;
+  --color-faint: #9e9b95;
+  --color-accent: #e62516;
+  --color-accent-soft: #fdf2f1;
+  --color-ok: #1a1a1a;
+
+  --ease-taste: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 html,
 body {
-  background: var(--color-paper);
+  background: var(--color-stage);
   color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.55;
 }
 
 body {
   -webkit-font-smoothing: antialiased;
-  font-feature-settings: "cv11", "ss01";
+  font-variant-numeric: tabular-nums;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.015em;
+}
+
+*,
+*::before,
+*::after {
+  box-shadow: none !important;
+}
+
+:focus-visible {
+  outline: 1px solid #1a1a1a;
+  outline-offset: 2px;
 }
 
 ::selection {
-  background: var(--color-accent-soft);
+  background: #e4e2dc;
+  color: #1a1a1a;
 }

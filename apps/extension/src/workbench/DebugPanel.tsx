@@ -195,12 +195,12 @@ export function DebugPanel() {
               </span>
             </div>
             {r.error && (
-              <pre className="mt-2 max-h-40 overflow-auto rounded-md border border-accent/30 p-4 font-mono text-[11px] leading-5 text-accent">
+              <pre className="mt-2 max-h-40 overflow-auto rounded-[3px] border border-accent/30 p-4 font-mono text-[11px] leading-5 text-accent">
                 {r.error}
               </pre>
             )}
             {r.value !== undefined && (
-              <pre className="mt-2 max-h-80 overflow-auto rounded-md bg-sunken p-4 font-mono text-[11px] leading-5 text-ink">
+              <pre className="mt-2 max-h-80 overflow-auto rounded-[3px] border border-line bg-sunken p-4 font-mono text-[11px] leading-5 text-ink">
                 {JSON.stringify(r.value, null, 2)}
               </pre>
             )}

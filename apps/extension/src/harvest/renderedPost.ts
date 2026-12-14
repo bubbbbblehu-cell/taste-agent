@@ -34,11 +34,14 @@ export async function serializeEntry({ item, mediaElement }: ExtractedEntry): Pr
   const coverUrl = item.coverUrl && item.coverUrl.length <= 20_000 ? item.coverUrl : undefined;
   const serialized = { ...item, coverUrl };
   const viewport = { width: innerWidth, height: innerHeight, x: scrollX, y: scrollY };
-  const image = item.mediaType === 'image' && mediaElement instanceof HTMLImageElement ? mediaElement : undefined;
-  if (!image) return { item: serialized, viewport };
-  const rect = visibleRect(image) ?? undefined;
-  const data = rect ? await renderedData(image).catch(() => undefined) : undefined;
-  return { item: serialized, rect, viewport, image: data };
+  const image = mediaElement instanceof HTMLImageElement ? mediaElement : undefined;
+  if (image) {
+    const rect = visibleRect(image) ?? undefined;
+    const data = rect ? await renderedData(image).catch(() => undefined) : undefined;
+    return { item: serialized, rect, viewport, image: data };
+  }
+  const rect = visibleRect(mediaElement) ?? undefined;
+  return { item: serialized, rect, viewport };
 }
 
 export async function readRenderedPost(adapter: PlatformAdapter): Promise<HarvestEntry> {
@@ -56,9 +59,8 @@ export async function readRenderedPost(adapter: PlatformAdapter): Promise<Harves
     ? document.querySelector('main article, [role="dialog"] article, main')
     : document.querySelector('#noteContainer, .note-container, .note-detail-mask');
   if (!scope) throw new Error('当前页面没有可收录的图文');
-  if (pageUrl.pathname.startsWith('/reel') || scope.querySelector('video, [class*="video-player"]')) {
-    throw new Error('本轮收录支持图文帖');
-  }
+  const videoEl = scope.querySelector<HTMLVideoElement>('video');
+  const isVideo = pageUrl.pathname.startsWith('/reel') || !!videoEl || !!scope.querySelector('[class*="video-player"]');
   const isAvatarOrChrome = (image: HTMLImageElement) =>
     !!image.closest('.avatar, [class*="avatar"], .author-wrapper, .author-container, .comments-container, .comment-item, .interaction-container, header') ||
     /avatar|emoji|icon/i.test(image.currentSrc || image.src || '');
@@ -71,24 +73,26 @@ export async function readRenderedPost(adapter: PlatformAdapter): Promise<Harves
   const media = candidatePool
     .filter((image) => !isAvatarOrChrome(image) && image.complete && image.naturalWidth >= 160 && image.naturalHeight >= 120 && isOnScreen(image))
     .sort((a, b) => (b.width * b.height) - (a.width * a.height))[0];
-  if (!media) throw new Error('没有找到可见图片');
+  const mediaElement: Element | undefined = isVideo ? (videoEl ?? media) : media;
+  if (!mediaElement) throw new Error('没有找到可见图片或视频画面');
   const text = cleanText((scope.querySelector('#detail-desc, [data-testid="post-comment-root"]') as HTMLElement | null)?.innerText
-    || scope.querySelector('h1, #detail-title')?.textContent || media.alt);
+    || scope.querySelector('h1, #detail-title')?.textContent || media?.alt);
   const author = cleanText(scope.querySelector('.author .name, header a[href]')?.textContent, 80);
   const externalUrls = renderedExternalUrls(text, scope.querySelectorAll<HTMLAnchorElement>(
     '#detail-desc a[href], [data-testid="post-comment-root"] a[href]',
   ));
+  const coverUrl = isVideo ? (videoEl?.poster || imageSrc(media)) : imageSrc(media);
   return serializeEntry({
     item: {
       ...post,
       url: pageUrl.href,
-      mediaType: 'image',
+      mediaType: isVideo ? 'video' : 'image',
       title: titleFrom(text, document.title.slice(0, 200)),
       text,
       author,
-      coverUrl: imageSrc(media),
+      coverUrl,
       externalUrls,
     },
-    mediaElement: media,
+    mediaElement,
   });
 }

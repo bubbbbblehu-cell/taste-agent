@@ -11,6 +11,7 @@ export interface ViewportRect {
 export interface ExtractedEntry {
   item: HarvestItem;
   mediaElement: Element;
+  cardElement?: Element;
 }
 
 export interface PlatformAdapter {
@@ -18,6 +19,15 @@ export interface PlatformAdapter {
   extract(doc: Document): ExtractedEntry[];
   isCollectionReady?(doc: Document): boolean;
   ensureCollectionReady?(doc: Document): Promise<boolean>;
+  /** Optional in-page modal video sampler (e.g. XHS clicking a video card opens #noteContainer). */
+  sampleVideo?(
+    entry: ExtractedEntry,
+    captureFrame: (
+      rect: ViewportRect,
+      viewport: { x: number; y: number; width: number; height: number }
+    ) => Promise<boolean>,
+    shouldStop: () => boolean
+  ): Promise<void>;
   blockedReason(doc: Document, url: URL): string | null;
 }
 

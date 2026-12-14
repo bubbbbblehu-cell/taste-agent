@@ -1,8 +1,29 @@
 import { parseSocialPostUrl } from '@taste-agent/core';
-import { cleanText, imageSrc, isOnScreen, isShown, renderedExternalUrls, titleFrom } from '../dom';
+import { cleanText, imageSrc, isOnScreen, isShown, renderedExternalUrls, titleFrom, visibleRect } from '../dom';
 import type { ExtractedEntry, PlatformAdapter } from '../types';
 
 const COLLECT_TAB_PATTERN = /^(?:收藏|我的收藏|收藏的笔记|Collections?|Saved)(?:\s*\d+)?$/i;
+const BOARD_PATH_PATTERN = /^\/board\/[0-9a-f]+(?:\/|$)/i;
+
+function isBoardPage(doc: Document): boolean {
+  try {
+    return BOARD_PATH_PATTERN.test(new URL(doc.location.href).pathname);
+  } catch {
+    return false;
+  }
+}
+
+function readBoardName(doc: Document): string | undefined {
+  if (!isBoardPage(doc)) return undefined;
+  const heading = cleanText(
+    doc.querySelector('.board-name, .board-title, .collection-title, [class*="board-name"], h1')?.textContent,
+    80
+  );
+  if (heading && !/^我的收藏$|^小红书$/i.test(heading)) return heading;
+  const fromTitle = cleanText(doc.title.replace(/\s*[-–_|·]\s*小红书.*$/i, ''), 80);
+  if (fromTitle && !/^小红书$|^我的收藏$/i.test(fromTitle)) return fromTitle;
+  return undefined;
+}
 
 function findCollectionTab(doc: Document): HTMLElement | null {
   const candidates = doc.querySelectorAll<HTMLElement>(
@@ -20,6 +41,7 @@ export const xiaohongshuAdapter: PlatformAdapter = {
   platform: 'xiaohongshu',
 
   isCollectionReady(doc) {
+    if (isBoardPage(doc)) return true;
     try {
       const url = new URL(doc.location.href);
       if (url.pathname.startsWith('/user/profile/') && url.searchParams.get('tab') === 'collect') {
@@ -53,6 +75,7 @@ export const xiaohongshuAdapter: PlatformAdapter = {
 
   extract(doc) {
     const entries: ExtractedEntry[] = [];
+    const collectionName = readBoardName(doc);
     const scope =
       [...doc.querySelectorAll('.collect-list, .collection-list, .collected-notes, #userCollected')].find(isShown) ??
       doc;
@@ -83,14 +106,99 @@ export const xiaohongshuAdapter: PlatformAdapter = {
           title: titleFrom(title, `小红书笔记 ${postId.slice(0, 8)}`),
           text: title,
           author,
+          collectionName,
           mediaType: isVideo ? 'video' : 'image',
           coverUrl: imageSrc(img),
           externalUrls: renderedExternalUrls(title, links),
         },
         mediaElement: img ?? card,
+        cardElement: card,
       });
     }
     return entries;
+  },
+
+  async sampleVideo(entry, captureFrame, shouldStop) {
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const trigger =
+      entry.cardElement?.querySelector<HTMLElement>('a.cover, .cover, a[href]') ??
+      (entry.cardElement as HTMLElement | undefined);
+    if (!trigger) return;
+
+    const modalSelector = '#noteContainer, .note-container, .note-detail-mask';
+    const closeModal = async () => {
+      const closeBtn = document.querySelector<HTMLElement>(
+        '.close-circle, .close-box, .note-detail-mask [class*="close"], #noteContainer [class*="close"]'
+      );
+      if (closeBtn && isShown(closeBtn)) {
+        closeBtn.click();
+      } else {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      }
+      const closeDeadline = Date.now() + 2_000;
+      while (Date.now() < closeDeadline) {
+        if (!document.querySelector('#noteContainer, .note-container')) break;
+        await sleep(150);
+      }
+    };
+
+    trigger.click();
+    try {
+      // Wait for the in-page note modal & <video> element to mount and become visible.
+      const openDeadline = Date.now() + 5_000;
+      let video: HTMLVideoElement | null = null;
+      while (Date.now() < openDeadline && !shouldStop()) {
+        const modal = document.querySelector(modalSelector);
+        const candidate = modal?.querySelector<HTMLVideoElement>('video') ?? null;
+        if (candidate && visibleRect(candidate)) {
+          video = candidate;
+          break;
+        }
+        await sleep(200);
+      }
+      if (!video || shouldStop()) return;
+
+      // Capture richer caption text from the opened modal if present.
+      const modal = document.querySelector(modalSelector);
+      const fullDesc = cleanText(
+        (modal?.querySelector('#detail-desc, .desc, .note-text') as HTMLElement | null)?.innerText
+      );
+      if (fullDesc && (!entry.item.text || fullDesc.length > entry.item.text.length)) {
+        entry.item.text = fullDesc;
+      }
+
+      if (video.paused && !video.ended) {
+        video.muted = true;
+        void video.play().catch(() => undefined);
+      }
+      await sleep(700);
+
+      let captured = 0;
+      let lastTime = -1;
+      for (let attempt = 0; attempt < 8 && captured < 6; attempt++) {
+        if (shouldStop() || document.hidden) break;
+        if (this.blockedReason(document, new URL(location.href))) break;
+        const rect = visibleRect(video);
+        if (!rect || rect.width < 80 || rect.height < 80) break;
+
+        if (captured === 0 || video.currentTime > lastTime + 0.1 || attempt >= 5) {
+          const ok = await captureFrame(rect, {
+            x: scrollX,
+            y: scrollY,
+            width: innerWidth,
+            height: innerHeight,
+          });
+          if (ok) {
+            captured++;
+            lastTime = video.currentTime;
+          }
+        }
+        if (captured < 6) await sleep(1_200);
+      }
+    } finally {
+      await closeModal();
+      await sleep(400);
+    }
   },
 
   blockedReason(doc, url) {

@@ -1,5 +1,6 @@
 import type { z } from 'zod';
 import type { ProviderConfig } from './providers.js';
+import { TrialGenerateErrorSchema, TrialGenerateResponseSchema } from './schemas.js';
 
 export interface ImagePart {
   mimeType: string;
@@ -17,6 +18,8 @@ export interface ModelRequest {
   temperature?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** The trial relay rejects endpoint redirects while holding upstream credentials. */
+  rejectRedirects?: boolean;
 }
 
 export interface TokenUsage {
@@ -143,6 +146,24 @@ function buildRequest(config: ProviderConfig, req: ModelRequest): { url: string;
         },
       };
     }
+    case 'trial':
+      return {
+        url: `${base}/v1/generate`,
+        init: {
+          method: 'POST',
+          headers: { ...headers, authorization: `Bearer ${config.apiKey}` },
+          body: JSON.stringify({
+            role: config.trialRole,
+            model: config.model,
+            system: req.system,
+            text: req.text,
+            images,
+            json: req.json,
+            maxOutputTokens: maxTokens,
+            temperature: req.temperature,
+          }),
+        },
+      };
   }
 }
 
@@ -191,6 +212,16 @@ function parseResponse(config: ProviderConfig, body: unknown): ModelResponse {
         usage: { inputTokens: b.usage?.prompt_tokens ?? 0, outputTokens: b.usage?.completion_tokens ?? 0 },
       };
     }
+    case 'trial': {
+      const failure = TrialGenerateErrorSchema.safeParse(body);
+      if (failure.success) {
+        const { status, message, retryAfterMs } = failure.data.error;
+        throw new ModelCallError(message, status === 504 ? 'timeout' : classifyStatus(status, message), status, retryAfterMs);
+      }
+      const parsed = TrialGenerateResponseSchema.safeParse(body);
+      if (!parsed.success) throw new ModelCallError('试用服务返回了无法读取的模型结果', 'invalid_output');
+      return parsed.data;
+    }
   }
 }
 
@@ -229,14 +260,16 @@ export async function callModel(config: ProviderConfig, req: ModelRequest): Prom
 
   try {
     let res: Response;
+    let raw: string;
     try {
-      res = await fetch(url, { ...init, signal: controller.signal });
+      const rejectRedirects = req.rejectRedirects || config.provider === 'trial';
+      res = await fetch(url, { ...init, signal: controller.signal, ...(rejectRedirects ? { redirect: 'error' } : {}) });
+      raw = await res.text();
     } catch (err) {
       if (req.signal?.aborted) throw err;
       if (controller.signal.aborted) throw new ModelCallError(`请求超时（${timeoutMs / 1000}s）`, 'timeout');
       throw new ModelCallError(`网络错误：${err instanceof Error ? err.message : String(err)}`, 'network');
     }
-    const raw = await res.text();
     if (!res.ok) {
       const message = errorMessage(raw, res.status);
       const retryAfter = Number(res.headers.get('retry-after'));

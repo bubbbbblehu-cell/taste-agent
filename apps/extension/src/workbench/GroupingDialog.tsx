@@ -14,8 +14,8 @@ export function MediaSelect({ value, onChange }: { value: TasteCapsule['primaryM
           type="button"
           onClick={() => onChange(m)}
           className={[
-            'h-7 whitespace-nowrap rounded-md px-2.5 text-xs transition-colors',
-            value === m ? 'bg-ink text-paper' : 'text-muted hover:text-ink',
+            'h-7 whitespace-nowrap rounded-[3px] px-2.5 text-xs transition-colors duration-150',
+            value === m ? 'border border-strong bg-strong text-paper' : 'border border-transparent text-faint hover:bg-sunken hover:text-ink',
           ].join(' ')}
         >
           {MEDIA_LABEL[m]}
@@ -147,7 +147,7 @@ export function GroupingDialog({
                         <button
                           type="button"
                           aria-label="移出"
-                          className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded bg-paper/90 text-[11px] text-muted ring-1 ring-line hover:text-ink"
+                          className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-[2px] border border-line-mid bg-paper text-[11px] text-muted hover:border-strong hover:text-ink"
                           onClick={() => patch(i, { assetIds: d.assetIds.filter((x) => x !== id) })}
                         >
                           ✕

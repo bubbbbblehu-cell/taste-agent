@@ -3,7 +3,7 @@ import {
   SyncRecordIdSchema,
   SyncedReferenceSchema,
   TasteCapsuleSchema,
-  renderCapsuleMarkdown,
+  renderHandoffBundle,
   type AssetItem,
   type PromptTarget,
   type SyncIndex,
@@ -116,22 +116,32 @@ async function readRecord(directory: FileSystemDirectoryHandle, name: string): P
   }
 }
 
-export function tasteMarkdown(capsule: TasteCapsule): string {
+export function tasteMarkdown(
+  capsule: TasteCapsule,
+  members: readonly AssetItem[] = [],
+  mediaPathOf?: (asset: AssetItem) => string[]
+): string {
   const target: PromptTarget = capsule.primaryMedia === 'website' ? 'ui_code'
     : capsule.primaryMedia === 'video' ? 'video_gen' : 'general';
   const targets = [...new Set<PromptTarget>([target, 'ui_code', 'image_gen', 'general'])];
   const available = targets.filter((kind) => capsule.compiledPrompts[kind]?.content.trim());
   const chosen = available.length ? available : [target];
-  if (chosen.length === 1) return renderCapsuleMarkdown(capsule, chosen[0]) + '\n';
-  return [`# ${capsule.name}`, ...chosen.map((kind) => `## ${kind}\n\n${renderCapsuleMarkdown(capsule, kind)}`)]
-    .join('\n\n') + '\n';
+  if (chosen.length === 1) {
+    return renderHandoffBundle(capsule, chosen[0], members, { mediaPathOf }) + '\n';
+  }
+  return [
+    `# ${capsule.name}`,
+    ...chosen.map((kind, i) =>
+      `## ${kind}\n\n${i === 0 ? renderHandoffBundle(capsule, kind, members, { mediaPathOf }) : renderHandoffBundle(capsule, kind, [])}`
+    ),
+  ].join('\n\n') + '\n';
 }
 
-export function skillMarkdown(capsule: TasteCapsule): string {
+export function skillMarkdown(capsule: TasteCapsule, members: readonly AssetItem[] = []): string {
   const id = capsule.id.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 54);
   const name = id ? `taste-${id}` : 'taste-capsule';
   const description = `Apply the visual design preferences and constraints from the “${capsule.name}” Taste Capsule.`;
-  return `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n---\n\n${tasteMarkdown(capsule)}`;
+  return `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n---\n\n${tasteMarkdown(capsule, members)}`;
 }
 
 export async function syncLocalDirectory(expected?: Directory): Promise<{ changed: number; capsules: number; references: number }> {
@@ -158,10 +168,7 @@ export async function syncLocalDirectory(expected?: Directory): Promise<{ change
     });
 
     let changed = 0;
-    for (const capsule of snapshot.capsules) {
-      changed += Number(await writeChanged(capsuleDir, `${capsule.id}.json`, json(TasteCapsuleSchema.parse(capsule))));
-      changed += Number(await writeChanged(capsuleDir, `${capsule.id}.md`, tasteMarkdown(capsule)));
-    }
+    const syncedMediaByAsset = new Map<string, string[]>();
     for (const asset of snapshot.assets) {
       const mediaPaths: string[] = [];
       for (const key of assetMediaKeys(asset)) {
@@ -171,6 +178,7 @@ export async function syncLocalDirectory(expected?: Directory): Promise<{ change
         changed += Number(await writeChanged(mediaDir, file, blob));
         mediaPaths.push(`references/media/${file}`);
       }
+      syncedMediaByAsset.set(asset.id, mediaPaths);
       const name = `${asset.id}.json`;
       const old = SyncedReferenceSchema.safeParse(await readRecord(referenceDir, name));
       if (old.success) {
@@ -179,6 +187,20 @@ export async function syncLocalDirectory(expected?: Directory): Promise<{ change
         }
       }
       changed += Number(await writeChanged(referenceDir, name, json(SyncedReferenceSchema.parse({ ...asset, mediaPaths }))));
+    }
+    const assetsById = new Map(snapshot.assets.map((asset) => [asset.id, asset]));
+    for (const capsule of snapshot.capsules) {
+      const members = capsule.assetIds
+        .map((id) => assetsById.get(id))
+        .filter((asset): asset is AssetItem => !!asset);
+      changed += Number(await writeChanged(capsuleDir, `${capsule.id}.json`, json(TasteCapsuleSchema.parse(capsule))));
+      changed += Number(
+        await writeChanged(
+          capsuleDir,
+          `${capsule.id}.md`,
+          tasteMarkdown(capsule, members, (asset) => syncedMediaByAsset.get(asset.id) ?? [])
+        )
+      );
     }
 
     const currentCapsules = new Set(index.capsules.map(({ id }) => id));

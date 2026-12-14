@@ -39,32 +39,36 @@ export function startPointPicker(): void {
       top: 14px;
       left: 50%;
       transform: translateX(-50%);
-      background: #1a1917;
-      color: #fbfaf8;
-      font: 500 12px/1.4 Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      background: #1A1A1A;
+      color: #FFFFFF;
+      border: 1px solid #1A1A1A;
+      font: 500 12px/1.4 ui-sans-serif, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
       padding: 7px 14px;
-      border-radius: 999px;
-      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
+      border-radius: 3px;
+      box-shadow: none;
       pointer-events: none;
       white-space: nowrap;
       letter-spacing: 0.01em;
     }
     .box {
       position: fixed;
-      border: 2px solid #b4441c;
-      background: rgba(180, 68, 28, 0.10);
-      border-radius: 4px;
+      border: 1px solid #E62516;
+      background: rgba(230, 37, 22, 0.08);
+      border-radius: 0px;
+      box-shadow: none;
       pointer-events: none;
       box-sizing: border-box;
       display: none;
     }
     .tag {
       position: fixed;
-      background: #b4441c;
-      color: #fbfaf8;
-      font: 500 11px/1.3 "JetBrains Mono", ui-monospace, Menlo, monospace;
+      background: #1A1A1A;
+      color: #FFFFFF;
+      border: 1px solid #1A1A1A;
+      font: 500 11px/1.3 ui-sans-serif, system-ui, "PingFang SC", sans-serif;
       padding: 2px 6px;
-      border-radius: 4px;
+      border-radius: 2px;
+      box-shadow: none;
       pointer-events: none;
       white-space: nowrap;
       display: none;

@@ -7,8 +7,8 @@ import {
   type PointContext,
   type TokenUsage,
 } from '@taste-agent/core';
-import { db, getModelSettings } from '../storage/db';
-import { captureCurrentTab, getActivePage, type CurrentPage } from './activeTab';
+import { db, getModelSettings, recordTokenUsage } from '../storage/db';
+import { captureCurrentTab, type CurrentPage } from './activeTab';
 import { cropImageBlobToRect } from './extractSocialPost';
 import { compressToWebp } from './image';
 import { startPointPicker, stopPointPicker, type PickedPayload } from './pointPicker';
@@ -109,16 +109,22 @@ export async function handlePointCommand(
   command: PointCommand
 ): Promise<{ reply?: string; usage?: TokenUsage; message?: string } | void> {
   if (command.type === 'point:start') {
-    const page = await getActivePage();
-    if (!page || page.tabId !== command.tabId) {
+    const tab = await browser.tabs.get(command.tabId).catch(() => undefined);
+    if (
+      !tab ||
+      tab.id === undefined ||
+      tab.windowId === undefined ||
+      !tab.url ||
+      !/^https?:/i.test(tab.url)
+    ) {
       throw new Error('请先切到需要指向的普通网页标签页');
     }
-    pickingTabId = page.tabId;
+    pickingTabId = tab.id;
     const previous = await readState();
-    await writeState({ ...previous, picking: true, tabId: page.tabId, error: undefined });
+    await writeState({ ...previous, picking: true, tabId: tab.id, error: undefined });
     try {
       await browser.scripting.executeScript({
-        target: { tabId: page.tabId },
+        target: { tabId: tab.id },
         func: startPointPicker,
         injectImmediately: true,
       });
@@ -160,6 +166,12 @@ export async function handlePointCommand(
       history: command.history,
       question: command.question,
     });
+    await recordTokenUsage({
+      operation: 'point_chat',
+      label: command.context.pageTitle,
+      config,
+      usage: result.usage,
+    }).catch(() => undefined);
     return { reply: result.reply, usage: result.usage };
   }
 

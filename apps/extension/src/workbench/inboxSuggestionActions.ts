@@ -8,7 +8,7 @@ import {
   type InboxSuggestionDraft,
   type TasteCapsule,
 } from '@taste-agent/core';
-import { ANALYSIS_RUN_KEY, db, getModelSettings, type AnalysisRun } from '../storage/db';
+import { ANALYSIS_RUN_KEY, db, getModelSettings, recordTokenUsage, type AnalysisRun } from '../storage/db';
 import { addAssetsToCapsule, createCapsulesFromProposals } from './capsuleActions';
 
 const DRAFT_KEY = 'inboxSuggestionDraft';
@@ -58,12 +58,18 @@ async function suggestExisting(assets: AssetItem[], capsules: TasteCapsule[]): P
   if (!fresh.length || !capsules.length) return;
   const { parse } = await getModelSettings();
   const allAssets = new Map((await db.assets.toArray()).map((asset) => [asset.id, asset]));
-  const { assignments } = await assignToCapsules(parse, fresh, capsules, (capsule) =>
+  const { assignments, usage } = await assignToCapsules(parse, fresh, capsules, (capsule) =>
     capsule.assetIds.flatMap((id) => {
       const asset = allAssets.get(id);
       return asset ? [asset] : [];
     })
   );
+  await recordTokenUsage({
+    operation: 'assign',
+    label: `新素材归档建议（${fresh.length} 条）`,
+    config: parse,
+    usage,
+  }).catch(() => undefined);
 
   await db.transaction('rw', db.assets, db.capsules, async () => {
     for (const { assetId, capsuleId, reason } of assignments) {
@@ -104,6 +110,12 @@ export async function generateInboxSuggestions(batchId?: string): Promise<void> 
           throw new Error('请先在设置填写编译模型和 API Key。');
         }
         const result = await suggestCapsules(compile, remaining, capsules);
+        await recordTokenUsage({
+          operation: 'group',
+          label: `收件箱分组建议（${remaining.length} 条）`,
+          config: compile,
+          usage: result.usage,
+        }).catch(() => undefined);
         draft.proposals = result.proposals;
       }
       await saveDraft({ ...draft, status: 'ready' });

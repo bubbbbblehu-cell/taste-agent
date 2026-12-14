@@ -10,11 +10,17 @@ import {
   PromptTargetSchema,
   SyncIndexSchema,
   TasteCapsuleSchema,
-  renderCapsuleMarkdown,
+  renderHandoffBundle,
+  selectAnchorReferences,
 } from '@taste-agent/core';
 import { z } from 'zod';
 
 const BASE_DIR = path.resolve(process.env.TASTE_AGENT_DIR || path.join(os.homedir(), '.taste-agent'));
+const MAX_INLINE_IMAGE_BYTES = 2 * 1024 * 1024;
+
+type ContentBlock =
+  | { type: 'text'; text: string }
+  | { type: 'image'; data: string; mimeType: string };
 
 class UnsafePathError extends Error {}
 
@@ -80,9 +86,23 @@ async function localMediaPaths(paths: string[]): Promise<string[]> {
   return resolved.filter((item): item is string => item !== undefined);
 }
 
+async function readInlineImage(relativePath: string): Promise<{ type: 'image'; data: string; mimeType: string } | null> {
+  try {
+    const safePath = await resolveExistingPath(path.join(BASE_DIR, relativePath));
+    const stat = await fs.stat(safePath);
+    if (!stat.isFile() || stat.size === 0 || stat.size > MAX_INLINE_IMAGE_BYTES) return null;
+    const buf = await fs.readFile(safePath);
+    const ext = path.extname(safePath).toLowerCase();
+    const mimeType = ext === '.png' ? 'image/png' : ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : 'image/webp';
+    return { type: 'image', data: buf.toString('base64'), mimeType };
+  } catch {
+    return null;
+  }
+}
+
 const server = new McpServer({
   name: 'taste-agent',
-  version: '0.1.0',
+  version: '0.2.0',
 });
 
 server.tool(
@@ -111,14 +131,20 @@ server.tool(
 
 server.tool(
   'get_capsule_prompt',
-  'Get the compiled aesthetic prompt and anti-patterns for a specific Taste Capsule and target agent.',
+  'Get the compiled aesthetic prompt, anti-patterns, measured CSS tokens, and inline reference screenshots for a specific Taste Capsule.',
   {
     capsule_id: z.string().describe('The Taste Capsule ID from list_taste_capsules'),
     target: PromptTargetSchema.default('ui_code').describe(
       'Target downstream workflow: ui_code | video_gen | image_gen | general'
     ),
+    include_images: z.boolean().default(true).describe(
+      'Include inline WebP reference screenshots for top anchor works so the agent can visually inspect proportions and restraint.'
+    ),
+    max_references: z.number().int().min(0).max(5).default(3).describe(
+      'Maximum number of top visual anchor references to attach (0–5).'
+    ),
   },
-  async ({ capsule_id, target }) => {
+  async ({ capsule_id, target, include_images, max_references }) => {
     let capsulePath: string;
     try {
       capsulePath = resolveRecordPath('capsules', capsule_id);
@@ -128,7 +154,43 @@ server.tool(
     }
     try {
       const capsule = await readJsonFile(capsulePath, TasteCapsuleSchema);
-      return { content: [{ type: 'text', text: renderCapsuleMarkdown(capsule, target) }] };
+      const memberRefs = [];
+      for (const assetId of capsule.assetIds) {
+        try {
+          memberRefs.push(await readJsonFile(resolveRecordPath('references', assetId), SyncedReferenceSchema));
+        } catch {
+          // Skip missing or unsynced member references gracefully.
+        }
+      }
+
+      const anchors = selectAnchorReferences(memberRefs, max_references);
+      const mediaPathMap = new Map<string, string[]>();
+      for (const ref of anchors) {
+        mediaPathMap.set(ref.id, await localMediaPaths(ref.mediaPaths));
+      }
+
+      const handoff = renderHandoffBundle(capsule, target, anchors, {
+        maxReferences: max_references,
+        mediaPathOf: (ref) => mediaPathMap.get(ref.id) ?? [],
+      });
+
+      const content: ContentBlock[] = [{ type: 'text', text: handoff }];
+
+      if (include_images) {
+        for (const [idx, ref] of anchors.entries()) {
+          const primaryPath = ref.mediaPaths[0];
+          if (!primaryPath) continue;
+          const img = await readInlineImage(primaryPath);
+          if (!img) continue;
+          content.push({
+            type: 'text',
+            text: `[Reference Image ${idx + 1}: ${ref.title}${ref.dna?.aestheticAnchor ? ` — ${ref.dna.aestheticAnchor}` : ''}]`,
+          });
+          content.push(img);
+        }
+      }
+
+      return { content };
     } catch (error) {
       return errorResult(error instanceof UnsafePathError ? error.message : 'Capsule unavailable. Sync the workbench and try again.');
     }
@@ -137,9 +199,9 @@ server.tool(
 
 server.tool(
   'search_capsule_references',
-  'Search saved website, image and video references by keyword, mood, color, or tag.',
+  'Search saved website, image and video references by keyword, surface archetype (showcase/editorial/product_app/marketing/graphic), aesthetic anchor, color, or tag.',
   {
-    query: z.string().describe('Search terms (mood, color, component, camera style, tag)'),
+    query: z.string().describe('Search terms (mood, archetype, color, component, camera style, tag)'),
     capsule_id: z.string().optional().describe('Optional capsule ID to narrow the search'),
     limit: z.number().int().min(1).max(10).default(5),
   },
@@ -160,6 +222,8 @@ server.tool(
           asset.title,
           asset.sourcePlatform,
           asset.mediaType,
+          asset.dna?.surfaceArchetype ?? '',
+          asset.dna?.aestheticAnchor ?? '',
           asset.userNote?.likes ?? '',
           asset.userNote?.dislikes ?? '',
           asset.dna?.summary ?? '',
@@ -172,12 +236,14 @@ server.tool(
         return { asset, hits };
       })
       .filter((entry) => entry.hits > 0 || tokens.length === 0)
-      .sort((a, b) => b.hits - a.hits)
+      .sort((a, b) => b.hits - a.hits || (b.asset.dna?.aestheticScore ?? 0) - (a.asset.dna?.aestheticScore ?? 0))
       .slice(0, limit)
       .map(async ({ asset }) => ({
         id: asset.id,
         title: asset.title,
         mediaType: asset.mediaType,
+        surfaceArchetype: asset.dna?.surfaceArchetype,
+        aestheticAnchor: asset.dna?.aestheticAnchor,
         sourcePlatform: asset.sourcePlatform,
         canonicalUrl: asset.canonicalUrl,
         sourceUrl: asset.sourceUrl,
@@ -195,11 +261,12 @@ server.tool(
 
 server.tool(
   'get_reference_detail',
-  'Read the full AestheticDNA, CSS tokens, notes, and local image paths of a saved reference.',
+  'Read the full AestheticDNA, measured CSS tokens, notes, local paths, and inline screenshots of a saved reference.',
   {
     asset_id: z.string().describe('Asset ID returned by search_capsule_references'),
+    include_images: z.boolean().default(true).describe('Include inline WebP screenshots for visual inspection.'),
   },
-  async ({ asset_id }) => {
+  async ({ asset_id, include_images }) => {
     let refPath: string;
     try {
       refPath = resolveRecordPath('references', asset_id);
@@ -210,7 +277,18 @@ server.tool(
     try {
       const asset = await readJsonFile(refPath, SyncedReferenceSchema);
       const detail = { ...asset, mediaPaths: await localMediaPaths(asset.mediaPaths) };
-      return { content: [{ type: 'text', text: JSON.stringify(detail, null, 2) }] };
+      const content: ContentBlock[] = [{ type: 'text', text: JSON.stringify(detail, null, 2) }];
+
+      if (include_images) {
+        for (const [idx, rel] of asset.mediaPaths.slice(0, 3).entries()) {
+          const img = await readInlineImage(rel);
+          if (!img) continue;
+          content.push({ type: 'text', text: `[Frame ${idx + 1} of ${asset.title}]` });
+          content.push(img);
+        }
+      }
+
+      return { content };
     } catch (error) {
       return errorResult(error instanceof UnsafePathError ? error.message : 'Reference unavailable. Sync the workbench and try again.');
     }

@@ -10,39 +10,36 @@ import { useInboxSuggestionRunner } from './InboxSuggestions';
 import { InboxView } from './InboxView';
 import { useAutoLocalSync } from './LocalSyncSettings';
 import { SettingsView } from './SettingsView';
-import { ALL_SOURCES, SourceTree, type SourceFilter } from './SourceTree';
+import { ALL_SOURCES, type SourceFilter } from './SourceTree';
 
 type View = 'inbox' | 'capsules' | 'exhibition' | 'settings';
 
-function NavItem({
+function StudioNavItem({
   label,
   active,
-  disabled,
   badge,
   onClick,
 }: {
   label: string;
   active?: boolean;
-  disabled?: boolean;
-  badge?: string | number;
-  onClick?: () => void;
+  badge?: number;
+  onClick: () => void;
 }) {
   return (
     <button
       type="button"
-      disabled={disabled}
       aria-current={active ? 'page' : undefined}
       onClick={onClick}
       className={[
-        'flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-[13px] transition-colors',
-        active ? 'bg-sunken font-medium text-ink' : 'text-muted hover:text-ink',
-        disabled ? 'cursor-default text-faint hover:text-faint' : '',
+        'relative flex h-16 items-center gap-1.5 text-[13px] tracking-[0.01em] transition-colors duration-150',
+        active ? 'font-semibold text-ink' : 'text-faint hover:text-ink',
       ].join(' ')}
     >
       <span>{label}</span>
-      {badge !== undefined && (
+      {badge !== undefined && badge > 0 && (
         <span className="font-mono text-[11px] tabular-nums text-faint">{badge}</span>
       )}
+      {active && <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[2px] bg-accent" />}
     </button>
   );
 }
@@ -53,63 +50,92 @@ export function App() {
   const [view, setView] = useState<View>('inbox');
   const [source, setSource] = useState<SourceFilter>(ALL_SOURCES);
   const [capsuleId, setCapsuleId] = useState<string | null>(null);
+  const [capsuleInitialStage, setCapsuleInitialStage] = useState(true);
   const [capsuleBack, setCapsuleBack] = useState<'capsules' | 'exhibition'>('capsules');
   const assets = useLiveQuery(() => db.assets.orderBy('capturedAt').reverse().toArray(), [], []);
   const capsuleCount = useLiveQuery(() => db.capsules.count(), [], 0);
+  const visibleAssetCount = assets.filter((a) => a.status !== 'noise').length;
 
   useEffect(() => {
     void kickBookmarkQueue().catch(() => undefined);
     void backfillBookmarkPaths().catch(() => undefined);
   }, []);
 
-  return (
-    <div className="flex min-h-screen">
-      <aside className="sticky top-0 flex h-screen w-60 shrink-0 flex-col border-r border-line px-4 py-8">
-        <div className="px-2.5">
-          <div className="text-[15px] font-semibold tracking-tight">Taste Agent</div>
-          <div className="mt-1 text-xs text-faint">本地审美大脑 · V1</div>
-        </div>
+  const openCapsule = (id: string, opts?: { from?: 'capsules' | 'exhibition'; stage?: boolean }) => {
+    setCapsuleBack(opts?.from ?? 'capsules');
+    setCapsuleInitialStage(opts?.stage ?? true);
+    setCapsuleId(id);
+    setView('capsules');
+  };
 
-        <nav className="mt-10 flex min-h-0 flex-1 flex-col overflow-y-auto">
-          <div className="mb-1.5 px-2.5 text-[11px] font-medium uppercase tracking-[0.08em] text-faint">素材收件箱</div>
-          <SourceTree
-            assets={assets}
-            selected={source}
-            active={view === 'inbox'}
-            onSelect={(filter) => {
-              setSource(filter);
+  return (
+    <div className="flex min-h-screen flex-col bg-stage text-ink">
+      <header
+        data-studio-nav
+        className="sticky top-0 z-30 border-b border-line bg-stage/95 backdrop-blur-sm"
+      >
+        <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-8 px-8 lg:px-14">
+          <button
+            type="button"
+            onClick={() => {
+              setSource(ALL_SOURCES);
               setView('inbox');
             }}
-          />
-          <div className="mt-6 flex flex-col gap-0.5 border-t border-line pt-4">
-            <NavItem
+            className="flex items-baseline gap-2.5 text-left"
+          >
+            <span className="text-[15px] font-bold tracking-[-0.02em] text-ink">Taste Agent</span>
+            <span className="hidden text-[11px] uppercase tracking-[0.08em] text-faint sm:inline">
+              LOCAL STUDIO
+            </span>
+          </button>
+
+          <nav aria-label="主导航" className="flex items-center gap-8 sm:gap-10">
+            <StudioNavItem
+              label="作品库"
+              active={view === 'inbox'}
+              badge={visibleAssetCount}
+              onClick={() => setView('inbox')}
+            />
+            <StudioNavItem
               label="审美胶囊"
               active={view === 'capsules'}
-              badge={capsuleCount || undefined}
+              badge={capsuleCount}
               onClick={() => {
                 setCapsuleId(null);
                 setCapsuleBack('capsules');
                 setView('capsules');
               }}
             />
-            <NavItem label="审美展厅" active={view === 'exhibition'} onClick={() => setView('exhibition')} />
-            <NavItem label="设置" active={view === 'settings'} onClick={() => setView('settings')} />
+            <StudioNavItem
+              label="审美展厅"
+              active={view === 'exhibition'}
+              onClick={() => setView('exhibition')}
+            />
+          </nav>
+
+          <div className="flex items-center gap-5">
+            <StudioNavItem label="设置" active={view === 'settings'} onClick={() => setView('settings')} />
           </div>
-        </nav>
+        </div>
+      </header>
 
-        <p className="mt-6 shrink-0 px-2.5 text-xs leading-5 text-faint">
-          素材保存在此浏览器和你授权的本地同步目录，密钥留在浏览器里。
-        </p>
-      </aside>
-
-      <main className="min-w-0 flex-1 px-12 py-10">
-        <div className="mx-auto max-w-[1180px]">
-          {view === 'inbox' && <InboxView assets={assets} source={source} onOpenSettings={() => setView('settings')} />}
+      <main className="min-w-0 flex-1 px-8 py-10 lg:px-14 lg:py-12">
+        <div className="mx-auto max-w-[1440px]">
+          {view === 'inbox' && (
+            <InboxView
+              assets={assets}
+              source={source}
+              onChangeSource={setSource}
+              onOpenSettings={() => setView('settings')}
+            />
+          )}
           {view === 'capsules' &&
             (capsuleId ? (
               <CapsuleDetail
+                key={capsuleId}
                 capsuleId={capsuleId}
                 assets={assets}
+                initialStage={capsuleInitialStage}
                 backLabel={capsuleBack === 'exhibition' ? '审美展厅' : '审美胶囊'}
                 onBack={() => {
                   setCapsuleId(null);
@@ -119,7 +145,10 @@ export function App() {
                 onOpenSettings={() => setView('settings')}
               />
             ) : (
-              <CapsulesView assets={assets} onOpenCapsule={setCapsuleId} />
+              <CapsulesView
+                assets={assets}
+                onOpenCapsule={(id, stage = true) => openCapsule(id, { from: 'capsules', stage })}
+              />
             ))}
           {(view === 'exhibition' || (view === 'capsules' && capsuleId && capsuleBack === 'exhibition')) && (
             <div hidden={view !== 'exhibition'}>
@@ -130,11 +159,7 @@ export function App() {
                   setView('inbox');
                 }}
                 onOpenSettings={() => setView('settings')}
-                onOpenCapsule={(id) => {
-                  setCapsuleBack('exhibition');
-                  setCapsuleId(id);
-                  setView('capsules');
-                }}
+                onOpenCapsule={(id) => openCapsule(id, { from: 'exhibition', stage: false })}
               />
             </div>
           )}

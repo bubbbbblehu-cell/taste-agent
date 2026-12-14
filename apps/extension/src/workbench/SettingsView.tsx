@@ -1,19 +1,35 @@
 import { useEffect, useState } from 'react';
 import {
+  DEFAULT_HARVEST_FILTER_SETTINGS,
+  DEFAULT_HARVEST_SKIP_KEYWORDS,
   PROVIDER_META,
-  ProviderIdSchema,
+  DirectProviderIdSchema,
+  parseKeywordInput,
   testProviderConnection,
   type ConnectionTestResult,
   type ModelRole,
   type ModelSettings,
   type ProviderConfig,
   type ProviderId,
+  type TrialSettings,
 } from '@taste-agent/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { AUTO_ANALYZE_KEY, db, getModelSettings, saveModelSettings, setAutoAnalyze } from '../storage/db';
-import { Button } from './ui';
+import {
+  AUTO_ANALYZE_KEY,
+  db,
+  getHarvestFilterSettings,
+  getOwnModelSettings,
+  getTrialSettings,
+  saveHarvestFilterSettings,
+  saveModelSettings,
+  saveTrialSettings,
+  setAutoAnalyze,
+} from '../storage/db';
+import { Button, inputClass, textareaClass } from './ui';
 import { LocalSyncSettings } from './LocalSyncSettings';
 import { DebugPanel } from './DebugPanel';
+import { TokenUsageSettings } from './TokenUsageSettings';
+import { TrialSettingsView } from './TrialSettingsView';
 
 const ROLE_COPY: Record<ModelRole, { title: string; hint: string }> = {
   parse: {
@@ -25,9 +41,6 @@ const ROLE_COPY: Record<ModelRole, { title: string; hint: string }> = {
     hint: '把审美胶囊蒸馏成 Prompt，调用次数少但决定质量。建议用旗舰推理模型。',
   },
 };
-
-const inputClass =
-  'h-9 w-full rounded-md border border-line bg-paper px-3 text-[13px] outline-none transition-colors placeholder:text-faint focus:border-ink/40';
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -77,15 +90,15 @@ function ProviderSection({
 
       <div className="max-w-[640px] space-y-4">
         <Field label="服务商">
-          <div className="flex rounded-md border border-line p-0.5">
-            {ProviderIdSchema.options.map((id) => (
+          <div className="flex gap-0.5 rounded-[3px] border border-line bg-sunken p-0.5">
+            {DirectProviderIdSchema.options.map((id) => (
               <button
                 key={id}
                 type="button"
                 onClick={() => switchProvider(id)}
                 className={[
-                  'h-7 flex-1 rounded text-[12px] transition-colors',
-                  value.provider === id ? 'bg-ink text-paper' : 'text-muted hover:text-ink',
+                  'h-7 flex-1 rounded-[2px] text-[12px] transition-colors duration-150',
+                  value.provider === id ? 'border border-line-mid bg-paper font-medium text-ink' : 'text-muted hover:text-ink',
                 ].join(' ')}
               >
                 {PROVIDER_META[id].label}
@@ -201,13 +214,87 @@ function AutoAnalyzeSection() {
   );
 }
 
+function HarvestFilterSection() {
+  const filter = useLiveQuery(getHarvestFilterSettings, [], DEFAULT_HARVEST_FILTER_SETTINGS);
+  const [draft, setDraft] = useState('');
+  const [dirty, setDirty] = useState(false);
+  const [savedAt, setSavedAt] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!dirty) setDraft(filter.keywords.join('、'));
+  }, [filter.keywords.join(','), dirty]);
+
+  const save = async () => {
+    const keywords = parseKeywordInput(draft);
+    await saveHarvestFilterSettings({ enabled: filter.enabled, keywords });
+    setDirty(false);
+    setSavedAt(Date.now());
+  };
+
+  const reset = async () => {
+    const keywords = [...DEFAULT_HARVEST_SKIP_KEYWORDS];
+    await saveHarvestFilterSettings({ enabled: filter.enabled, keywords });
+    setDraft(keywords.join('、'));
+    setDirty(false);
+    setSavedAt(Date.now());
+  };
+
+  return (
+    <section className="border-t border-line py-8">
+      <label className="flex max-w-[640px] cursor-pointer items-start justify-between gap-8">
+        <span>
+          <span className="block text-[15px] font-medium tracking-tight">社媒收割跳过非审美关键词</span>
+          <span className="mt-1.5 block text-[13px] leading-6 text-muted">
+            批量收割小红书 / X / Instagram 时，标题或正文命中以下关键词的帖子会直接跳过不入库（0 模型费用），避开招聘、求职、教程和干货帖。
+          </span>
+        </span>
+        <input
+          type="checkbox"
+          className="mt-1 h-4 w-4 shrink-0 accent-[var(--color-ink)]"
+          checked={filter.enabled}
+          onChange={(e) => void saveHarvestFilterSettings({ ...filter, enabled: e.target.checked })}
+        />
+      </label>
+      <div className="mt-4 max-w-[640px] space-y-2.5">
+        <textarea
+          rows={3}
+          aria-label="收割跳过关键词"
+          className={textareaClass}
+          placeholder="用顿号、逗号或换行分隔，例如：招聘、招募、求职、教程、干货"
+          value={draft}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setDirty(true);
+            setSavedAt(null);
+          }}
+        />
+        <div className="flex items-center gap-3">
+          <Button variant="primary" disabled={!dirty} onClick={() => void save()}>
+            保存关键词
+          </Button>
+          <Button variant="ghost" onClick={() => void reset()}>
+            恢复默认词库
+          </Button>
+          {savedAt && <span className="text-xs text-ok">已保存（共 {filter.keywords.length} 个词）</span>}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function SettingsView() {
   const [settings, setSettings] = useState<ModelSettings | null>(null);
+  const [trial, setTrial] = useState<TrialSettings>();
+  const [mode, setMode] = useState<'own' | 'trial'>('own');
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    void getModelSettings().then(setSettings);
+    void Promise.all([getOwnModelSettings(), getTrialSettings()]).then(([own, currentTrial]) => {
+      setSettings(own);
+      setTrial(currentTrial);
+      if (currentTrial?.active) setMode('trial');
+    });
   }, []);
 
   if (!settings) return null;
@@ -220,6 +307,7 @@ export function SettingsView() {
   const save = async () => {
     try {
       await saveModelSettings(settings);
+      setTrial((current) => current ? { ...current, active: false } : undefined);
       setError(null);
       setSavedAt(Date.now());
     } catch (err) {
@@ -228,29 +316,59 @@ export function SettingsView() {
   };
 
   return (
-    <>
+    <div className="mx-auto max-w-[820px] rounded-[3px] border border-line bg-paper px-8 py-9 lg:px-12 lg:py-10">
       <header className="mb-10">
-        <h1 className="text-2xl font-semibold tracking-tight">设置</h1>
+        <h1 className="text-[26px] font-bold leading-[1.2] tracking-[-0.015em] text-ink">设置</h1>
         <p className="mt-2 max-w-[560px] text-[13px] leading-6 text-muted">
-          Taste Agent 使用你自己的模型 Key（BYOK）。Key 以明文保存在本机浏览器的插件数据中，不会同步到任何云端；调用时由浏览器直接发往服务商，不经过任何第三方服务器。
+          选择自己的 API Key 或好友试用。保存后，解析与编译将使用所选方式。
         </p>
+        <div role="group" aria-label="模型接入方式" className="mt-5 inline-flex gap-0.5 rounded-[3px] border border-line bg-sunken p-0.5">
+          <Button
+            variant="ghost"
+            aria-pressed={mode === 'own'}
+            className="h-7 rounded-[2px] border border-transparent px-3 text-xs text-muted hover:bg-transparent hover:text-ink aria-pressed:border-line-mid aria-pressed:bg-paper aria-pressed:text-ink"
+            onClick={() => setMode('own')}
+          >
+            自己的 API Key
+          </Button>
+          <Button
+            variant="ghost"
+            aria-pressed={mode === 'trial'}
+            className="h-7 rounded-[2px] border border-transparent px-3 text-xs text-muted hover:bg-transparent hover:text-ink aria-pressed:border-line-mid aria-pressed:bg-paper aria-pressed:text-ink"
+            onClick={() => setMode('trial')}
+          >
+            使用试用码
+          </Button>
+        </div>
       </header>
 
-      <ProviderSection role="parse" value={settings.parse} onChange={update('parse')} />
-      <ProviderSection role="compile" value={settings.compile} onChange={update('compile')} />
-
-      <div className="flex items-center gap-4 border-t border-line py-6">
-        <Button variant="primary" onClick={save}>保存模型设置</Button>
-        {savedAt && <span className="text-xs text-ok">已保存</span>}
-        {error && <span className="text-xs text-accent">{error}</span>}
-      </div>
+      {mode === 'own' ? (
+        <>
+          <p className="mb-5 text-xs leading-5 text-muted">自己的 Key 以明文保存在本机浏览器的扩展数据中。模型请求由浏览器直接发往服务商。</p>
+          <ProviderSection role="parse" value={settings.parse} onChange={update('parse')} />
+          <ProviderSection role="compile" value={settings.compile} onChange={update('compile')} />
+          <div className="flex items-center gap-4 border-t border-line py-6">
+            <Button variant="primary" onClick={save}>保存模型设置</Button>
+            {savedAt && <span className="text-xs text-ok">已保存</span>}
+            {error && <span className="text-xs text-accent">{error}</span>}
+          </div>
+        </>
+      ) : (
+        <TrialSettingsView saved={trial} onSave={async (value) => {
+          await saveTrialSettings(value);
+          setTrial(value);
+          setSavedAt(null);
+        }} />
+      )}
 
       <AutoAnalyzeSection />
+      <HarvestFilterSection />
+      <TokenUsageSettings />
       <LocalSyncSettings />
 
       <div className="mt-12">
         <DebugPanel />
       </div>
-    </>
+    </div>
   );
 }

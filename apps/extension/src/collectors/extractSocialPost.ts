@@ -88,9 +88,12 @@ export function extractSocialPostInPage(platform: SocialPlatform): ExtractedSoci
       if (images.length >= 6) break;
     }
 
-    const hasVideo = !!root.querySelector('video, [class*="video-player"]');
+    const videoEl = root.querySelector<HTMLVideoElement>('video');
+    const hasVideo = !!videoEl || !!root.querySelector('[class*="video-player"]');
     if (hasVideo && images.length === 0) {
-      return { isVideo: true, viewport, images: [] };
+      const rect = videoEl ? visibleRect(videoEl) : undefined;
+      const poster = videoEl?.poster || undefined;
+      if (poster || rect) images.push({ url: poster, rect });
     }
 
     const titleEl = root.querySelector('#detail-title, .title');
@@ -98,7 +101,14 @@ export function extractSocialPostInPage(platform: SocialPlatform): ExtractedSoci
     const title = clean(titleEl?.textContent, 200);
     const text = clean(descEl?.innerText || title);
     const author = clean(root.querySelector('.author .name, .author-wrapper .name, .username')?.textContent, 80);
-    return { title: title || clean(text?.split('\n')[0], 120), text, author, viewport, images };
+    return {
+      isVideo: hasVideo && images.length <= 1 ? true : undefined,
+      title: title || clean(text?.split('\n')[0], 120),
+      text,
+      author,
+      viewport,
+      images,
+    };
   }
 
   if (platform === 'instagram') {

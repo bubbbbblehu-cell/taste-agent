@@ -30,8 +30,9 @@ export const PLATFORM_PAGES: Record<SocialPlatform, PlatformPage> = {
   xiaohongshu: {
     entryUrl: 'https://www.xiaohongshu.com/explore',
     collectionLabel: '「收藏」页',
-    hint: '网页版个人主页的「收藏」标签',
-    isCollectionPage: (url) => url.pathname.startsWith('/user/profile/'),
+    hint: '网页版个人主页的「收藏」标签或单个收藏专辑页',
+    isCollectionPage: (url) =>
+      url.pathname.startsWith('/user/profile/') || /^\/board\/[0-9a-f]+(?:\/|$)/i.test(url.pathname),
     script: '/content-scripts/harvest-xiaohongshu.js',
   },
 };

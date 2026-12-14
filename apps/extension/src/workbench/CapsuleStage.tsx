@@ -40,7 +40,7 @@ function StageWork({
           className="group block w-full min-w-0 text-left outline-offset-4"
           onClick={(event) => onOpen(asset.id, event.currentTarget)}
         >
-          <span className="relative grid aspect-[16/10] place-items-center overflow-hidden rounded-md border border-line bg-sunken transition-colors group-hover:border-ink/45">
+          <span className="relative grid aspect-[16/10] place-items-center overflow-hidden rounded-none border border-line bg-paper transition-colors duration-150 group-hover:border-strong">
             {image ? (
               <img
                 src={image}
@@ -52,30 +52,30 @@ function StageWork({
                 }
               />
             ) : (
-              <span className="px-3 text-center text-xs text-muted">暂无预览</span>
+              <span className="px-3 text-center text-xs text-faint">暂无预览</span>
             )}
             {!lead && frames.length > 1 && (
-              <span className="absolute bottom-2 right-2 rounded bg-paper/90 px-1.5 py-0.5 font-mono text-[10px] text-ink ring-1 ring-line">
+              <span className="absolute bottom-2 right-2 rounded-[2px] border border-line-mid bg-paper px-1.5 py-0.5 font-mono text-[10px] text-ink">
                 {frames.length} 屏
               </span>
             )}
           </span>
-          <span className="flex items-start justify-between gap-2 border-b border-line py-3">
+          <span className="flex items-start justify-between gap-2 border-b border-line-mid/70 py-3.5 transition-colors duration-150 group-hover:border-strong">
             <span className="min-w-0">
               <span
-                className={`block break-words font-medium group-hover:underline group-hover:underline-offset-4 ${lead ? 'text-lg' : 'text-sm'}`}
+                className={`block break-words font-semibold text-ink ${lead ? 'text-[18px] leading-[1.3]' : 'text-[14px]'}`}
               >
                 {asset.title}
               </span>
-              <span className="mt-1 block truncate font-mono text-[11px] text-muted">{sourceText}</span>
+              <span className="mt-1 block truncate font-mono text-[11px] text-faint">{sourceText}</span>
               {likes && (
-                <span className="mt-1.5 block line-clamp-1 text-xs text-ink/80">喜欢 · {likes}</span>
+                <span className="mt-1.5 block line-clamp-1 text-xs text-muted">喜欢 · {likes}</span>
               )}
               {dislikes && (
                 <span className="mt-0.5 block line-clamp-1 text-xs text-accent">避开 · {dislikes}</span>
               )}
             </span>
-            <span aria-hidden="true" className="mt-0.5 shrink-0 text-base text-muted group-hover:text-ink">
+            <span aria-hidden="true" className="mt-0.5 shrink-0 text-base text-faint transition-colors duration-150 group-hover:text-ink">
               →
             </span>
           </span>
@@ -91,7 +91,7 @@ function StageWork({
             <button
               type="button"
               aria-label="上一张画面"
-              className="rounded border border-line bg-paper px-2 py-0.5 text-[11px] text-ink hover:border-ink/40 disabled:opacity-40"
+              className="rounded-[3px] border border-line-mid bg-paper px-2 py-0.5 text-[11px] text-ink transition-colors duration-150 hover:border-strong disabled:opacity-40"
               disabled={safeIndex === 0}
               onClick={() => setFrameIndex((i) => Math.max(0, i - 1))}
             >
@@ -100,7 +100,7 @@ function StageWork({
             <button
               type="button"
               aria-label="下一张画面"
-              className="rounded border border-line bg-paper px-2 py-0.5 text-[11px] text-ink hover:border-ink/40 disabled:opacity-40"
+              className="rounded-[3px] border border-line-mid bg-paper px-2 py-0.5 text-[11px] text-ink transition-colors duration-150 hover:border-strong disabled:opacity-40"
               disabled={safeIndex >= frames.length - 1}
               onClick={() => setFrameIndex((i) => Math.min(frames.length - 1, i + 1))}
             >
@@ -134,7 +134,7 @@ function PaletteChips({ palette }: { palette: string[] }) {
             type="button"
             title={`点击复制 ${hex}`}
             onClick={() => void copyHex(hex)}
-            className="inline-flex items-center gap-2 rounded-md border border-line bg-paper px-2.5 py-1.5 font-mono text-xs text-ink transition-colors hover:border-ink/40"
+            className="inline-flex items-center gap-2 rounded-[3px] border border-line-mid bg-paper px-2.5 py-1.5 font-mono text-xs text-ink transition-colors duration-150 hover:border-strong"
           >
             <Swatch hex={hex} size={15} />
             <span>{copiedHex === hex ? '已复制' : hex}</span>
@@ -182,29 +182,29 @@ export function CapsuleStage({
   ).length;
 
   return (
-    <section aria-labelledby="stage-title">
-      <header className="mb-8 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+    <section aria-labelledby="stage-title" className="py-2">
+      <header className="mb-10 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <div className="min-w-0">
           <h1
             id="stage-title"
-            className="break-words text-[clamp(2rem,5vw,4rem)] leading-[1.12] font-semibold tracking-[-0.05em]"
+            className="font-display break-words text-[clamp(2.5rem,4.5vw,3.75rem)] leading-[1.1] font-extrabold tracking-[-0.02em] text-ink"
           >
             {capsule.name}
           </h1>
           {capsule.description && (
-            <p className="mt-2 max-w-[680px] text-sm leading-6 text-muted">{capsule.description}</p>
+            <p className="mt-3 max-w-[680px] text-[15px] leading-6 text-muted">{capsule.description}</p>
           )}
         </div>
-        <span className="pb-1 font-mono text-xs tabular-nums text-muted">
+        <span className="pb-1 font-mono text-xs tabular-nums text-faint">
           {members.length} 件作品{annotatedCount > 0 ? ` · ${annotatedCount} 件有批注` : ''}
         </span>
       </header>
 
       {lead ? (
-        <div className={`grid gap-6 ${others.length ? 'lg:grid-cols-[minmax(0,2.1fr)_minmax(0,1fr)]' : ''}`}>
+        <div className={`grid gap-8 ${others.length ? 'lg:grid-cols-[minmax(0,2.1fr)_minmax(0,1fr)]' : ''}`}>
           <StageWork key={lead.id} asset={lead} lead onOpen={onOpen} />
           {others.length > 0 && (
-            <ul className="grid content-start gap-5 sm:max-lg:grid-cols-2">
+            <ul className="grid content-start gap-6 sm:max-lg:grid-cols-2">
               {others.slice(0, 2).map((asset) => (
                 <li key={asset.id}>
                   <StageWork asset={asset} onOpen={onOpen} />
@@ -214,7 +214,7 @@ export function CapsuleStage({
           )}
         </div>
       ) : (
-        <div className="border-t border-line py-14">
+        <div className="border-t border-line-mid py-16">
           <p className="text-sm text-muted">将素材加入胶囊后，就可以在这里浏览作品。</p>
           <Button className="mt-4" onClick={onOpenWorkbench}>
             回到工作台添加素材
@@ -223,10 +223,10 @@ export function CapsuleStage({
       )}
 
       {members.length > 0 && (
-        <div className="mt-8 flex flex-wrap gap-x-10 gap-y-6 border-t border-line pt-6">
+        <div className="mt-12 flex flex-wrap gap-x-12 gap-y-8 border-t border-line-mid pt-8">
           <div className="min-w-0 flex-[2_1_360px]">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="text-xs font-medium text-muted">代表原则</h2>
+              <h2 className="text-[11px] font-medium uppercase tracking-[0.04em] text-faint">代表原则</h2>
               {principles.length > representativePrinciples.length && (
                 <button
                   type="button"
@@ -238,17 +238,17 @@ export function CapsuleStage({
               )}
             </div>
             {positioning.trim() && (
-              <p className="mt-2.5 text-sm leading-6 font-medium text-ink">{positioning}</p>
+              <p className="mt-3 text-[15px] leading-6 font-medium text-ink">{positioning}</p>
             )}
             {representativePrinciples.length > 0 ? (
-              <ul className="mt-3 space-y-2.5">
+              <ul className="mt-4 space-y-2.5">
                 {representativePrinciples.map((rule) => (
-                  <li key={rule.id} className="flex items-start gap-2.5 text-sm leading-6 text-ink/90">
-                    <span aria-hidden="true" className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-accent/75" />
+                  <li key={rule.id} className="flex items-start gap-2.5 text-[14px] leading-6 text-ink">
+                    <span aria-hidden="true" className="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-[1px] bg-accent" />
                     <span className="min-w-0 flex-1">
                       {rule.text}
                       {rule.pinned && (
-                        <span className="ml-2 inline-block rounded bg-accent-soft px-1.5 py-0.5 align-middle text-[10px] font-medium text-accent">
+                        <span className="ml-2 inline-block rounded-[2px] border border-accent/30 bg-accent-soft px-1.5 py-0.5 align-middle text-[10px] font-medium text-accent">
                           已锁定
                         </span>
                       )}
@@ -257,7 +257,7 @@ export function CapsuleStage({
                 ))}
               </ul>
             ) : !positioning.trim() ? (
-              <div className="mt-2.5 flex flex-wrap items-center gap-3 text-sm text-muted">
+              <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-muted">
                 <span>尚未提炼审美宪法。</span>
                 <button
                   type="button"
@@ -272,7 +272,7 @@ export function CapsuleStage({
 
           {displayedPalette.length > 0 && (
             <div className="min-w-0 flex-1">
-              <h2 className="text-xs font-medium text-muted">
+              <h2 className="text-[11px] font-medium uppercase tracking-[0.04em] text-faint">
                 {capsulePalette.length > 0 ? '胶囊色板' : '素材观察色板（尚未提炼宪法）'}
               </h2>
               <PaletteChips palette={displayedPalette} />
@@ -282,9 +282,9 @@ export function CapsuleStage({
       )}
 
       {others.length > 2 && (
-        <section className="mt-12 border-t border-line pt-6">
-          <h2 className="mb-5 text-sm font-medium">更多作品</h2>
-          <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,230px),1fr))] gap-5">
+        <section className="mt-14 border-t border-line-mid pt-8">
+          <h2 className="mb-6 text-[11px] font-medium uppercase tracking-[0.04em] text-faint">更多作品</h2>
+          <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,240px),1fr))] gap-6">
             {others.slice(2).map((asset) => (
               <li key={asset.id}>
                 <StageWork asset={asset} onOpen={onOpen} />

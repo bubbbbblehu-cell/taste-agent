@@ -4,17 +4,20 @@ import {
   HttpUrlSchema,
   canonicalPostUrl,
   detectSocialPlatform,
+  matchHarvestSkipKeyword,
   parseSocialPostUrl,
   type HarvestCommand,
   type HarvestEntry,
   type HarvestPageMessage,
   type SocialPlatform,
 } from '@taste-agent/core';
-import { getActivePage, localizeRenderedImage, type CurrentPage } from '../collectors/activeTab';
+import { captureCurrentTab, getActivePage, localizeRenderedImage, type CurrentPage } from '../collectors/activeTab';
+import { cropImageBlobToRect } from '../collectors/extractSocialPost';
 import { enqueueLinks, type QueueLink } from '../collectors/queueEntries';
 import { mediaRecord, saveCapture } from '../collectors/saveAsset';
 import { runBookmarkQueue } from '../collectors/bookmarkQueue';
-import { db } from '../storage/db';
+import { composeStoryboard } from '../collectors/videoStoryboard';
+import { db, getHarvestFilterSettings } from '../storage/db';
 import {
   navigateInstagramToSaved,
   navigateXiaohongshuToCollections,
@@ -30,6 +33,8 @@ interface Run {
   state: HarvestState;
   port?: Port;
   links: QueueLink[];
+  videoFrames: Blob[];
+  videoSeq?: number;
   processing: boolean;
   finishing: boolean;
   stopRequested: boolean;
@@ -74,7 +79,7 @@ async function finish(run: Run, status: HarvestState['status'], message: string)
 }
 
 export function externalPostLinks(entry: HarvestEntry, sourceEntry = entry.item.platform): QueueLink[] {
-  if (entry.item.mediaType !== 'image') return [];
+  if (entry.item.skipReason) return [];
   const { platform, author, externalUrls, url } = entry.item;
   const handle = author?.match(/@[A-Za-z0-9_]+$/)?.[0] || author;
   const sourcePath = [platform === 'x' ? '推文外链' : '帖子外链', ...(handle ? [handle] : [])];
@@ -98,26 +103,67 @@ export async function saveSocialImage(
   entry: HarvestEntry,
   page: CurrentPage,
   quick?: { userNote?: { likes?: string; dislikes?: string }; capsuleId?: string },
+  videoFrames?: Blob[],
 ): Promise<{ result: ItemResult; assetId?: string }> {
   const { item } = entry;
   const canonicalUrl = validatePost(entry);
-  if (item.mediaType === 'video' || item.skipReason) return { result: 'skipped' };
+  if (item.skipReason) return { result: 'skipped' };
+  if (!quick) {
+    const filter = await getHarvestFilterSettings();
+    if (matchHarvestSkipKeyword(`${item.title}\n${item.text ?? ''}`, filter)) {
+      return { result: 'skipped' };
+    }
+  }
   const existing = await db.assets.where('canonicalUrl').equals(canonicalUrl).first();
-  if (existing && !quick) return { result: 'duplicate' };
-  if (!item.coverUrl && !entry.image && !entry.rect) return { result: 'skipped' };
+  if (existing && !quick) {
+    // Allow upgrading a previously cover-only video if we just captured a real multi-frame Storyboard!
+    const upgradingVideo =
+      existing.mediaType === 'video' &&
+      (existing.localMedia.frameBlobKeys?.length ?? 0) < 2 &&
+      (videoFrames?.length ?? 0) >= 2;
+    if (!upgradingVideo) return { result: 'duplicate' };
+  }
+  if (!item.coverUrl && !entry.image && !entry.rect && !(videoFrames?.length)) return { result: 'skipped' };
 
   const id = existing?.id ?? crypto.randomUUID();
   const capturedAt = new Date().toISOString();
-  const media = existing && existing.status !== 'needs_manual' ? [] : [
-    mediaRecord(id, await localizeRenderedImage(entry, page, item.coverUrl)),
-  ];
+  const records = [];
+  const needCover = !existing || existing.status === 'needs_manual';
+  if (needCover) {
+    const coverFrame =
+      item.coverUrl || entry.image || entry.rect
+        ? await localizeRenderedImage(entry, page, item.coverUrl)
+        : await composeStoryboard([videoFrames![0]], 1);
+    records.push(mediaRecord(id, coverFrame, 0));
+  }
+  if (item.mediaType === 'video' && videoFrames && videoFrames.length >= 2) {
+    const storyboard = await composeStoryboard(videoFrames, 3);
+    records.push(mediaRecord(id, storyboard, 1));
+  }
+  const replaceMedia = !!existing && existing.mediaType === 'video' && records.length > 0 && !needCover;
+  if (replaceMedia && existing) {
+    const coverKey = existing.localMedia.coverBlobKey ?? `${existing.id}:frame:0`;
+    const boardRec = records[0];
+    await db.transaction('rw', db.assets, db.blobs, async () => {
+      await db.blobs.put({ ...boardRec, key: `${existing.id}:frame:1` });
+      await db.assets.update(existing.id, {
+        localMedia: { coverBlobKey: coverKey, frameBlobKeys: [coverKey, `${existing.id}:frame:1`] },
+        analysis: existing.analysis ? { ...existing.analysis, limitedPrecision: undefined } : undefined,
+      });
+    });
+    return { result: 'saved', assetId: existing.id };
+  }
   const externalUrls = externalPostLinks(entry).map(({ url }) => url);
   const result = await saveCapture({
     id,
     sourcePlatform: item.platform,
     sourceEntry: quick ? 'quick_capture' : item.platform,
-    sourcePath: quick ? [item.platform] : ['收藏', ...(item.author ? [item.author] : [])],
-    mediaType: 'image',
+    sourcePath: quick
+      ? [item.platform]
+      : item.collectionName
+        ? ['专辑', item.collectionName, ...(item.author ? [item.author] : [])]
+        : ['收藏', ...(item.author ? [item.author] : [])],
+    mediaType: item.mediaType,
     canonicalUrl,
     sourceUrl: item.url,
     postId: item.postId,
@@ -130,7 +176,7 @@ export async function saveSocialImage(
     localMedia: {},
     status: 'pending',
     capsuleIds: [],
-  }, media, quick?.capsuleId, !!quick);
+  }, records, quick?.capsuleId, !!quick);
   return { result: result.duplicate ? 'duplicate' : 'saved', assetId: result.asset.id };
 }
 
@@ -148,7 +194,37 @@ async function onPageMessage(run: Run, msg: HarvestPageMessage): Promise<void> {
     run.state.status = 'running';
     run.state.message = '';
     await publish(run);
-    if (active === run && !run.finishing) send(run, { type: 'start', limit: run.state.limit });
+    const filter = await getHarvestFilterSettings();
+    if (active === run && !run.finishing) {
+      send(run, {
+        type: 'start',
+        limit: run.state.limit,
+        skipKeywords: filter.enabled ? filter.keywords : [],
+      });
+    }
+    return;
+  }
+  if (msg.type === 'video_frame' && !run.processing && !run.stopRequested && msg.seq === run.state.inspected + 1) {
+    if (run.videoSeq !== msg.seq) {
+      run.videoSeq = msg.seq;
+      run.videoFrames = [];
+    }
+    let ok = false;
+    try {
+      const currentTab = await browser.tabs.get(run.page.tabId).catch(() => undefined);
+      if (currentTab?.active && currentTab.url) {
+        const shotDataUrl = await captureCurrentTab({ ...run.page, url: currentTab.url });
+        const shotBlob = await (await fetch(shotDataUrl)).blob();
+        const cropped = await cropImageBlobToRect(shotBlob, msg.rect, msg.viewport);
+        run.videoFrames.push(cropped.blob);
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    }
+    if (active === run && !run.finishing) {
+      send(run, { type: 'frame_ack', seq: msg.seq, frameIndex: msg.frameIndex, ok });
+    }
     return;
   }
   if (msg.type === 'finished' && !run.processing) {
@@ -162,10 +238,13 @@ async function onPageMessage(run: Run, msg: HarvestPageMessage): Promise<void> {
   if (entry.item.platform !== run.state.platform) throw new Error('社媒采集平台不匹配');
   run.processing = true;
   let outcome: ItemResult = 'error';
+  const framesForItem = run.videoSeq === msg.seq ? run.videoFrames : undefined;
+  run.videoFrames = [];
+  run.videoSeq = undefined;
   try {
     validatePost(entry);
     run.links.push(...externalPostLinks(entry));
-    const result = await saveSocialImage(entry, run.page);
+    const result = await saveSocialImage(entry, run.page, undefined, framesForItem);
     outcome = result.result;
     if (outcome === 'saved') {
       run.state.saved++;
@@ -277,6 +356,7 @@ export async function handleHarvestCommand(command: HarvestCommand): Promise<{ m
         message: '正在连接当前收藏页', recentAssetIds: [], linksQueued: 0,
       },
       links: [],
+      videoFrames: [],
       processing: false,
       finishing: false,
       stopRequested: false,

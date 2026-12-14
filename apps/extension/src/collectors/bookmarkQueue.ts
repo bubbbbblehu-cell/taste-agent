@@ -23,14 +23,21 @@ import {
   openCollectorWindow,
   type CollectorWindow,
 } from './collectorWindow';
-import { extractWebTokens, readPageContentState, scrollPageTo, type ExtractedPage } from './extractWebTokens';
+import {
+  extractWebTokens,
+  readPageContentState,
+  scrollPageTo,
+  waitForViewportImages,
+  type ExtractedPage,
+} from './extractWebTokens';
 
 const LOAD_TIMEOUT_MS = 12_000;
 const HYDRATION_MS = 1_500;
-const CONTENT_TIMEOUT_MS = 8_000;
+const CONTENT_TIMEOUT_MS = 15_000;
 const CONTENT_POLL_MS = 400;
+const ANIMATION_SETTLE_MS = 800;
 const MIN_CONTENT_TEXT = 40;
-const SCROLL_SETTLE_MS = 700;
+const SCROLL_SETTLE_MS = 850;
 const MAX_VIEWPORTS = 3;
 
 type Outcome =
@@ -90,11 +97,21 @@ async function runInPage<T>(tabId: number, func: (...args: any[]) => T, args: un
 async function waitForContent(tabId: number): Promise<void> {
   const deadline = Date.now() + CONTENT_TIMEOUT_MS;
   let previous = '';
+  let stablePolls = 0;
   while (Date.now() < deadline) {
     const state = await runInPage(tabId, readPageContentState).catch(() => null);
     if (state) {
       const hasContent = state.textLength >= MIN_CONTENT_TEXT || state.mediaCount > 0;
-      if (hasContent && !state.busy && state.signature === previous) return;
+      const ready = hasContent && !state.busy && state.pendingImages === 0 && state.fontsLoaded;
+      if (ready && state.signature === previous) {
+        stablePolls++;
+        if (stablePolls >= 2) {
+          await sleep(ANIMATION_SETTLE_MS);
+          return;
+        }
+      } else {
+        stablePolls = 0;
+      }
       previous = state.signature;
     }
     await sleep(CONTENT_POLL_MS);
@@ -113,6 +130,7 @@ async function captureFrames(collector: CollectorWindow, page: ExtractedPage, as
     if (i > 0 && targetY >= page.scrollHeight - viewport * 0.25) break;
 
     await runInPage(collector.tabId, scrollPageTo, [targetY]);
+    await runInPage(collector.tabId, waitForViewportImages).catch(() => undefined);
     await sleep(SCROLL_SETTLE_MS);
 
     const capture = await captureViewport(collector);
@@ -174,11 +192,10 @@ async function collectWebsite(collector: CollectorWindow, item: QueueItem): Prom
       return { kind: 'needs_manual', reason: `未能读取${SOCIAL_PLATFORM_LABEL[socialPlatform]}帖子，请在已登录标签页收录` };
     }
     if (extracted.blocked) return { kind: 'needs_manual', reason: extracted.blocked };
-    if (extracted.isVideo) return { kind: 'skipped', reason: '本轮支持网站和静态图片，暂不采集视频' };
     if (extracted.images.length === 0) {
       return {
         kind: 'needs_manual',
-        reason: `未提取到${SOCIAL_PLATFORM_LABEL[socialPlatform]}帖子内的图片，请在已登录标签页用右键或侧边栏收录`,
+        reason: `未提取到${SOCIAL_PLATFORM_LABEL[socialPlatform]}帖子内的画面，请在已登录标签页用右键或侧边栏收录`,
       };
     }
 
@@ -243,9 +260,9 @@ async function collectWebsite(collector: CollectorWindow, item: QueueItem): Prom
       sourcePath: item.sourcePath,
       sourceUrl: tab.url,
       postId: post?.postId,
-      mediaType: 'image',
+      mediaType: extracted.isVideo ? 'video' : 'image',
       canonicalUrl: postCanonical ?? item.canonicalUrl,
-      title: extracted.title || item.title || `${SOCIAL_PLATFORM_LABEL[socialPlatform]}图文`,
+      title: extracted.title || item.title || `${SOCIAL_PLATFORM_LABEL[socialPlatform]}${extracted.isVideo ? '视频' : '图文'}`,
       text: extracted.text,
       author: extracted.author,
       capturedAt: new Date().toISOString(),

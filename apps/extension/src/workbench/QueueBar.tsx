@@ -33,7 +33,7 @@ export function QueueBar() {
   };
 
   return (
-    <div className="mb-8 border-y border-line py-4">
+    <div className="mb-6 rounded-[3px] border border-line bg-paper px-5 py-3.5">
       <div className="flex items-center justify-between gap-6">
         <div className="min-w-0 text-[13px]">
           <span className="font-medium">
@@ -63,7 +63,7 @@ export function QueueBar() {
       </div>
       <div className="mt-3 h-px w-full bg-line">
         <div
-          className="h-px bg-accent transition-[width] duration-500"
+          className="h-px bg-accent transition-[width] duration-300"
           style={{ width: `${Math.round(progress * 100)}%` }}
         />
       </div>

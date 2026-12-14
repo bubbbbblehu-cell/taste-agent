@@ -1,0 +1,16 @@
+{
+  "upstream": {
+    "provider": "gemini",
+    "baseUrl": "https://fast.sbbbbbbbbb.xyz"
+  },
+  "models": [
+    {
+      "id": "gemini-4-neon",
+      "label": "Gemini 4 Neon",
+      "roles": ["parse", "compile"],
+      "supportsImages": true
+    }
+  ],
+  "requestsPerMinute": 12,
+  "maxConcurrent": 3
+}

@@ -55,7 +55,8 @@ export function parseSocialPostUrl(url: string): { platform: SocialPlatform; pos
   if (platform === 'xiaohongshu') {
     match =
       path.match(/\/(?:explore|discovery\/item)\/([0-9a-f]{24})/i) ??
-      path.match(/\/user\/profile\/[0-9a-f]+\/([0-9a-f]{24})/i);
+      path.match(/\/user\/profile\/[0-9a-f]+\/([0-9a-f]{24})/i) ??
+      path.match(/\/board\/[0-9a-f]+\/([0-9a-f]{24})/i);
   }
   const postId = match?.[1];
   return postId && POST_ID_PATTERN[platform].test(postId) ? { platform, postId } : null;

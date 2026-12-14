@@ -104,16 +104,17 @@ export function InboxSuggestions({ assets, capsules }: { assets: AssetItem[]; ca
   }
 
   return (
-    <section aria-label="分组建议" className="mb-8 rounded-lg border border-line px-4 py-4">
+    <section aria-label="分组建议" className="mb-8 rounded-[3px] border border-line bg-paper px-5 py-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-[14px] font-medium">分组建议</h2>
           <p className="mt-1 text-xs leading-5 text-muted" role="status">
             {generating ? '正在根据已解析素材生成建议…'
-              : available ? `建议新建 ${proposals.length} 个胶囊 · 归入已有胶囊 ${assignments.length} 条`
-                : notice || (waitingForMore
-                  ? `还需 ${MIN_ASSETS_FOR_GROUPING - remaining.size} 条已解析素材生成新胶囊建议`
-                  : draft?.status === 'ready' ? '目前没有新的可用建议' : '可为已解析素材生成建议')}
+              : analyzing ? '解析进行中，全部完成后将自动生成建议…'
+                : available ? `建议新建 ${proposals.length} 个胶囊 · 归入已有胶囊 ${assignments.length} 条`
+                  : notice || (waitingForMore
+                    ? `还需 ${MIN_ASSETS_FOR_GROUPING - remaining.size} 条已解析素材生成新胶囊建议`
+                    : draft?.status === 'ready' ? '目前没有新的可用建议' : '可为已解析素材生成建议')}
           </p>
         </div>
         {!generating && (

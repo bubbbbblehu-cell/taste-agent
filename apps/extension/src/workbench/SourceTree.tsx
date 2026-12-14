@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import {
   SOURCE_ENTRIES,
   SOURCE_ENTRY_LABEL,
@@ -16,7 +16,7 @@ export interface SourceFilter {
 
 export const ALL_SOURCES: SourceFilter = { path: [] };
 
-/** Entries listed even when empty, so users can see where items can come from. */
+/** Entries listed even when empty, so users can jump straight to social harvesting. */
 const ALWAYS_SHOWN: ReadonlySet<SourceEntry> = new Set(['chrome_bookmark', 'xiaohongshu', 'x', 'instagram']);
 
 interface TreeNode {
@@ -61,111 +61,108 @@ function buildTree(assets: AssetItem[]): TreeNode[] {
   return [...roots.values()].filter((n) => n.count > 0 || ALWAYS_SHOWN.has(n.entry));
 }
 
-function Row({
-  label,
-  count,
-  depth,
-  active,
-  expandable,
-  expanded,
-  onSelect,
-  onToggle,
-}: {
-  label: string;
-  count: number;
-  depth: number;
-  active: boolean;
-  expandable: boolean;
-  expanded: boolean;
-  onSelect: () => void;
-  onToggle: () => void;
-}) {
-  return (
-    <div
-      className={[
-        'group flex items-center rounded-md pr-2.5 text-[13px] transition-colors',
-        active ? 'bg-sunken font-medium text-ink' : count === 0 ? 'text-faint' : 'text-muted hover:text-ink',
-      ].join(' ')}
-      style={{ paddingLeft: 4 + depth * 12 }}
-    >
-      <button
-        type="button"
-        aria-label={expanded ? '收起' : '展开'}
-        tabIndex={expandable ? 0 : -1}
-        onClick={onToggle}
-        className={[
-          'flex h-6 w-4 shrink-0 items-center justify-center text-[8px] text-faint transition-transform',
-          expandable ? '' : 'invisible',
-          expanded ? 'rotate-90' : '',
-        ].join(' ')}
-      >
-        ▶
-      </button>
-      <button type="button" onClick={onSelect} className="flex min-w-0 flex-1 items-center justify-between gap-2 py-1 text-left">
-        <span className="truncate">{label}</span>
-        <span className="shrink-0 font-mono text-[11px] tabular-nums text-faint">{count}</span>
-      </button>
-    </div>
-  );
+function flattenLeaves(node: TreeNode): TreeNode[] {
+  const out: TreeNode[] = [];
+  const walk = (n: TreeNode) => {
+    for (const child of n.children) {
+      out.push(child);
+      walk(child);
+    }
+  };
+  walk(node);
+  return out;
 }
 
-export function SourceTree({
+/**
+ * Quiet horizontal source filter strip replacing the permanent left file-explorer sidebar.
+ * Top row selects the platform/entry; when an entry with sub-folders/albums is selected,
+ * a subtle second line reveals the sub-paths for one-click drill-down.
+ */
+export function SourceStrip({
   assets,
   selected,
-  active,
   onSelect,
 }: {
   assets: AssetItem[];
   selected: SourceFilter;
-  /** False while another view (e.g. settings) is open, so nothing reads as selected. */
-  active: boolean;
   onSelect: (filter: SourceFilter) => void;
 }) {
   const tree = useMemo(() => buildTree(assets), [assets]);
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set([keyOf('chrome_bookmark', [])]));
-  const selectedKey = active && selected.entry ? keyOf(selected.entry, selected.path) : null;
-
-  const toggle = (key: string) =>
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-
-  const renderNode = (node: TreeNode, depth: number) => (
-    <li key={node.key}>
-      <Row
-        label={node.label}
-        count={node.count}
-        depth={depth}
-        active={selectedKey === node.key}
-        expandable={node.children.length > 0}
-        expanded={expanded.has(node.key)}
-        onToggle={() => toggle(node.key)}
-        onSelect={() => onSelect({ entry: node.entry, path: node.path })}
-      />
-      {expanded.has(node.key) && node.children.length > 0 && (
-        <ul>{node.children.map((child) => renderNode(child, depth + 1))}</ul>
-      )}
-    </li>
-  );
+  const activeRoot = selected.entry ? tree.find((n) => n.entry === selected.entry) : undefined;
+  const subNodes = useMemo(() => (activeRoot ? flattenLeaves(activeRoot) : []), [activeRoot]);
+  const selectedPathKey = selected.entry ? keyOf(selected.entry, selected.path) : null;
 
   return (
-    <ul className="flex flex-col">
-      <li>
-        <Row
-          label="全部"
-          count={assets.length}
-          depth={0}
-          active={active && !selected.entry}
-          expandable={false}
-          expanded={false}
-          onToggle={() => undefined}
-          onSelect={() => onSelect(ALL_SOURCES)}
-        />
-      </li>
-      {tree.map((node) => renderNode(node, 0))}
-    </ul>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-[13px]">
+        <button
+          type="button"
+          onClick={() => onSelect(ALL_SOURCES)}
+          className={[
+            'inline-flex items-center gap-1.5 transition-colors duration-150',
+            !selected.entry ? 'font-semibold text-ink' : 'text-faint hover:text-ink',
+          ].join(' ')}
+        >
+          {!selected.entry && <span aria-hidden="true" className="h-1.5 w-1.5 rounded-[1px] bg-accent" />}
+          <span>全部</span>
+          <span className="font-mono text-[11px] text-faint">{assets.length}</span>
+        </button>
+
+        {tree.map((node) => {
+          const isSelected = selected.entry === node.entry;
+          return (
+            <button
+              key={node.key}
+              type="button"
+              onClick={() => onSelect({ entry: node.entry, path: [] })}
+              className={[
+                'inline-flex items-center gap-1.5 transition-colors duration-150',
+                isSelected ? 'font-semibold text-ink' : 'text-faint hover:text-ink',
+              ].join(' ')}
+            >
+              {isSelected && <span aria-hidden="true" className="h-1.5 w-1.5 rounded-[1px] bg-accent" />}
+              <span>{node.label}</span>
+              {node.count > 0 && <span className="font-mono text-[11px] text-faint">{node.count}</span>}
+            </button>
+          );
+        })}
+      </div>
+
+      {activeRoot && subNodes.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <button
+            type="button"
+            onClick={() => onSelect({ entry: activeRoot.entry, path: [] })}
+            className={[
+              'rounded-[3px] border px-2.5 py-1 transition-colors duration-150',
+              selected.path.length === 0
+                ? 'border-strong bg-paper font-medium text-ink'
+                : 'border-line bg-transparent text-muted hover:border-line-mid hover:text-ink',
+            ].join(' ')}
+          >
+            全部 {activeRoot.label}
+          </button>
+          {subNodes.map((node) => {
+            const active = selectedPathKey === node.key;
+            return (
+              <button
+                key={node.key}
+                type="button"
+                onClick={() => onSelect({ entry: node.entry, path: node.path })}
+                className={[
+                  'rounded-[3px] border px-2.5 py-1 transition-colors duration-150',
+                  active
+                    ? 'border-strong bg-paper font-medium text-ink'
+                    : 'border-line bg-transparent text-muted hover:border-line-mid hover:text-ink',
+                ].join(' ')}
+              >
+                <span>{node.path.join(' / ')}</span>
+                <span className="ml-1.5 font-mono text-[10px] text-faint">{node.count}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
   );
 }

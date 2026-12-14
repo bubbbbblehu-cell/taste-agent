@@ -8,8 +8,10 @@ export interface CurrentPage {
   documentId?: string;
 }
 
-export async function getActivePage(): Promise<CurrentPage | undefined> {
-  const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
+export async function getActivePage(preferCurrentWindow = false): Promise<CurrentPage | undefined> {
+  const [tab] = await browser.tabs.query(
+    preferCurrentWindow ? { active: true, currentWindow: true } : { active: true, lastFocusedWindow: true }
+  );
   if (tab?.id === undefined || tab.windowId === undefined || !tab.url || !HttpUrlSchema.safeParse(tab.url).success) return undefined;
   return { tabId: tab.id, windowId: tab.windowId, url: tab.url };
 }

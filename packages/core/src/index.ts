@@ -10,3 +10,4 @@ export * from './capsules.js';
 export * from './distill.js';
 export * from './ingestion.js';
 export * from './pointChat.js';
+export * from './trial.js';

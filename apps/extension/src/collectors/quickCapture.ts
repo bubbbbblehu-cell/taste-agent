@@ -8,7 +8,9 @@ import { externalPostLinks, injectSocialScript, parseRenderedPost, saveSocialIma
 import { enqueueLinks } from './queueEntries';
 import { runBookmarkQueue } from './bookmarkQueue';
 
-export async function quickCapture(request: QuickCaptureRequest): Promise<{ duplicate: boolean }> {
+export async function quickCapture(
+  request: QuickCaptureRequest
+): Promise<{ duplicate: boolean; refreshed?: boolean }> {
   const page = await getActivePage();
   if (!page || page.tabId !== request.tabId || page.url !== request.url) throw new Error('请回到准备收录的标签页');
   const likes = request.likes?.trim();
@@ -32,7 +34,7 @@ export async function quickCapture(request: QuickCaptureRequest): Promise<{ dupl
   const canonicalUrl = canonicalizeUrl(page.url);
   if (!canonicalUrl) throw new Error('当前网址无法收录');
   const existing = await db.assets.where('canonicalUrl').equals(canonicalUrl).first();
-  if (existing && existing.status !== 'needs_manual') {
+  if (existing && existing.status !== 'needs_manual' && !request.refreshMedia) {
     return saveCapture({ ...existing, userNote }, [], request.capsuleId, true);
   }
 
@@ -62,9 +64,25 @@ export async function quickCapture(request: QuickCaptureRequest): Promise<{ dupl
     if (frame.blank) throw new Error('当前标签页没有可用截图');
   }
   const record = mediaRecord(id, frame);
-  return saveCapture({
-    id, sourcePlatform: 'web', sourceEntry: 'quick_capture', sourceUrl: page.url, canonicalUrl,
-    title, rawWebTokens: tokens, mediaType: isImage ? 'image' : 'website', userNote,
-    localMedia: {}, status: 'pending', capsuleIds: [], capturedAt: record.createdAt,
-  }, [record], request.capsuleId, true);
+  return saveCapture(
+    {
+      id,
+      sourcePlatform: 'web',
+      sourceEntry: 'quick_capture',
+      sourceUrl: page.url,
+      canonicalUrl,
+      title,
+      rawWebTokens: tokens,
+      mediaType: isImage ? 'image' : 'website',
+      userNote,
+      localMedia: {},
+      status: 'pending',
+      capsuleIds: [],
+      capturedAt: record.createdAt,
+    },
+    [record],
+    request.capsuleId,
+    true,
+    !!request.refreshMedia
+  );
 }
