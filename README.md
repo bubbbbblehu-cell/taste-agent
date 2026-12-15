@@ -29,6 +29,8 @@ IG / X / 小红书收藏 + Chrome 书签（网站 & 视频）
 | 🏗️ [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | Local-first 技术架构、社媒伴随式采集、视频降级策略、三阶段蒸馏与 MCP 链路 |
 | 🤖 [`docs/MODEL_AND_COST_GUIDE.md`](./docs/MODEL_AND_COST_GUIDE.md) | Coding 阶段高低搭配模型推荐 + 运行期 BYOK 两层模型与控费铁律 |
 | 🗓️ [`docs/DEVELOPMENT_PLAN.md`](./docs/DEVELOPMENT_PLAN.md) | Day 1–Day 7 细化到文件级的 V1 开发排期与每日验收标准（DoD） |
+| 🎨 [`docs/AB_DEMO.md`](./docs/AB_DEMO.md) | A/B 效果对比演示（含真实 Chrome 渲染截屏、可交互 HTML 原型与方法论说明） |
+| 📊 [`docs/BENCHMARK.md`](./docs/BENCHMARK.md) | TasteBench（F12）本地可复现评测基准指南（3 组消融、Chrome 硬指标审计、匿名盲选页与位置互换 VLM 裁判） |
 | 🧭 [`AGENTS.md`](./AGENTS.md) | 仓库级 AI 协作准则（Cursor / Claude Code 拉取仓库后自动遵守的架构边界） |
 
 ---

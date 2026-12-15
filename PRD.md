@@ -274,6 +274,19 @@
 | **`get_reference_detail`** | `asset_id: string`, `include_images?: boolean` (默认 `true`) | 单条参考网站/视频的完整 `AestheticDNA`、真实 CSS 样式表、用户批注、本地路径与**内联 `image/webp` 截图块** | 深度拆解某一条高价值参考案例 |
 | *(V1.5 预留)* **`critique_output`** | `image_path: string`, `capsule_id: string` | 对照胶囊原则与 Anti-Patterns 的逐条验收打分与修改指令 | 下游 Agent 写完页面截图自检，自动打回重改直到去 AI 味 |
 
+#### F12. 本地可复现审美评测基准（TasteBench）
+为了用客观、无实验者偏差的方式持续验证 Taste Agent 的真实增益（而不是单次主观演示），仓库内置完全本地运行的评测 CLI（`scripts/benchmark/`）：
+- **严格隔离的三组消融对照（3-Arm Ablation）**：所有实验组均通过完全干净、无历史对话记忆的独立模型 API 调用同一个被测 Coding 模型，只改变注入的审美上下文：
+  1. `baseline`：仅业务需求（自然真实表述，不刻意写丑）；
+  2. `taste_text`：业务需求 + 胶囊编译出的纯文本 `DESIGN_TASTE.md`；
+  3. `taste_multimodal`：业务需求 + 完整多模态交接包（`DESIGN_TASTE.md` + Top 3 标杆作品的 `image/webp` 参考图 + 实测 CSS Token，与 F11 `get_capsule_prompt` 结构一致；若未提供本地同步目录或无参考图，自动平滑降级为前 2 组）。
+- **跨场景原型任务矩阵**：默认内置 3 个不同 `surfaceArchetype` 任务——`showcase`（创意工作室作品集首页）、`editorial`（建筑与设计长文专刊页）、`product_app`（本地灵感归档工具工作台），默认每组每任务跑 1 轮快速验证，支持 `--runs 3` 扩展为正式多轮统计档（算均值与稳定性）。
+- **三层完整评测体系**：
+  1. **Chrome 真实 DOM 与像素硬指标审计（零模型成本、100% 确定性）**：在真实无头 Chrome（`1440 × 900`）渲染每个生成页面，通过 `getComputedStyle` 与截图画布像素扫描自动计量：`box-shadow` 违规数、禁止渐变数、字体家族数与中文字体误回退宋体（`Songti SC`/`SimSun`）检测、首屏画布留白率、高饱和强调色像素面积占比、`H1/正文` 字阶与行高合规性、圆角克制度，以及每次生成的真实 Token 消耗与耗时；
+  2. **本地匿名盲选投票页（`blind-review.html`）**：自动把同一任务下的各组渲染图与可交互页面随机打乱并匿名编号（`Candidate A / B / C`），人工看完直接排名与写评语，点击揭晓后计算真实的**盲选人工胜率**并支持导出 JSON/Markdown 结论；
+  3. **可选独立 VLM 视觉盲评裁判（`--judge`）**：调用独立视觉模型，采用**位置互换（Position-Swapping）成对比较**消除先后顺序偏差，围绕「去 AI 模板味」「视觉统一与层级」「排版与留白工艺」「场景原型贴合度」四项打分并输出胜率矩阵。
+- **100% 本地优先与成本可控**：所有产物（源码、截屏、指标 JSON、Markdown 报告、盲选页）写入本地目录（默认 `.cache/benchmark/<run-id>/`），支持 `--dry-run` / `--audit-only` 本地零 Token 校验已有 HTML 与评测管线。
+
 ---
 
 ## 6. 核心用户旅程（User Flows）

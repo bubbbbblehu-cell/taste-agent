@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Studio Kora — Baseline (A组 · 裸写需求)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Inter", sans-serif;
+      background: #f8fafc;
+      color: #0f172a;
+      line-height: 1.6;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(255, 255, 255, 0.85);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid #e2e8f0;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+    }
+    .nav-inner {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 0 24px;
+      height: 68px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .logo {
+      font-weight: 700;
+      font-size: 18px;
+      background: linear-gradient(135deg, #4f46e5, #7c3aed);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .nav-links { display: flex; gap: 28px; font-size: 14px; color: #475569; }
+    .nav-cta {
+      background: linear-gradient(135deg, #4f46e5, #6366f1);
+      color: #fff;
+      border: none;
+      padding: 9px 18px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: 0 6px 16px rgba(79, 70, 229, 0.28);
+      cursor: pointer;
+    }
+    .hero {
+      background: radial-gradient(circle at 20% 20%, rgba(99, 102, 241, 0.14), transparent 50%),
+                  radial-gradient(circle at 80% 10%, rgba(168, 85, 247, 0.14), transparent 45%),
+                  #ffffff;
+      border-bottom: 1px solid #e2e8f0;
+      padding: 80px 24px 72px;
+      text-align: center;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: #eef2ff;
+      color: #4f46e5;
+      border: 1px solid #c7d2fe;
+      padding: 5px 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      margin-bottom: 20px;
+    }
+    .hero h1 {
+      font-size: 46px;
+      line-height: 1.25;
+      font-weight: 800;
+      max-width: 780px;
+      margin: 0 auto 18px;
+      letter-spacing: -0.02em;
+    }
+    .hero p {
+      font-size: 17px;
+      color: #475569;
+      max-width: 600px;
+      margin: 0 auto 30px;
+    }
+    .hero-actions { display: flex; gap: 12px; justify-content: center; }
+    .btn-outline {
+      background: #fff;
+      border: 1px solid #cbd5e1;
+      color: #0f172a;
+      padding: 10px 20px;
+      border-radius: 999px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .section { max-width: 1200px; margin: 0 auto; padding: 56px 24px; }
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 28px;
+    }
+    .section-head h2 { font-size: 26px; font-weight: 700; }
+    .year-pills { display: flex; gap: 8px; }
+    .pill {
+      padding: 6px 14px;
+      border-radius: 999px;
+      border: 1px solid #e2e8f0;
+      background: #fff;
+      font-size: 13px;
+      color: #475569;
+      cursor: pointer;
+    }
+    .pill.active {
+      background: #4f46e5;
+      color: #fff;
+      border-color: #4f46e5;
+      box-shadow: 0 4px 12px rgba(79, 70, 229, 0.25);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 24px;
+    }
+    .card {
+      background: #fff;
+      border-radius: 16px;
+      border: 1px solid #e2e8f0;
+      overflow: hidden;
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.06);
+      transition: transform 0.25s ease, box-shadow 0.25s ease;
+      cursor: pointer;
+    }
+    .card:hover {
+      transform: translateY(-4px);
+      box-shadow: 0 18px 36px rgba(79, 70, 229, 0.14);
+    }
+    .thumb {
+      height: 188px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      font-weight: 700;
+      font-size: 18px;
+    }
+    .card-body { padding: 18px 20px 20px; }
+    .card-tags { display: flex; gap: 6px; margin-bottom: 10px; }
+    .tag {
+      font-size: 11px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: #f1f5f9;
+      color: #475569;
+      font-weight: 500;
+    }
+    .card h3 { font-size: 17px; margin-bottom: 6px; }
+    .card p { font-size: 13px; color: #64748b; }
+    footer {
+      background: #0f172a;
+      color: #94a3b8;
+      padding: 48px 24px;
+      margin-top: 40px;
+    }
+    .footer-inner {
+      max-width: 1200px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: 2fr 1fr 1fr 1fr;
+      gap: 32px;
+      font-size: 13px;
+    }
+    .footer-inner h4 { color: #fff; margin-bottom: 12px; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="nav-inner">
+      <div class="logo">✦ Studio Kora</div>
+      <nav class="nav-links">
+        <span>首页</span>
+        <span>精选作品</span>
+        <span>关于工作室</span>
+        <span>联系合作</span>
+      </nav>
+      <button class="nav-cta">开启合作</button>
+    </div>
+  </header>
+
+  <section class="hero">
+    <div class="badge">✨ 独立数字创意工作室 · 2024–2026</div>
+    <h1>打造具有未来感的数字交互体验与视觉品牌系统</h1>
+    <p>我们专注于交互装置、品牌官网、实验字体、空间模型与动态影像，用前沿技术与现代简约美学赋能每一个创意项目。</p>
+    <div class="hero-actions">
+      <button class="nav-cta" style="padding: 11px 24px; font-size: 14px;">浏览全部作品</button>
+      <button class="btn-outline">预约交流</button>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-head">
+      <h2>精选代表作品</h2>
+      <div class="year-pills">
+        <button class="pill active">全部</button>
+        <button class="pill">2026</button>
+        <button class="pill">2025</button>
+        <button class="pill">2024</button>
+      </div>
+    </div>
+
+    <div class="grid">
+      <article class="card">
+        <div class="thumb" style="background: linear-gradient(135deg, #4f46e5, #06b6d4);">Echo Chamber 04</div>
+        <div class="card-body">
+          <div class="card-tags"><span class="tag">交互装置</span><span class="tag">2026</span></div>
+          <h3>声场共振装置 · Echo 04</h3>
+          <p>基于实时声波采样的空间粒子交互体验，让观众通过声音雕塑光影。</p>
+        </div>
+      </article>
+      <article class="card">
+        <div class="thumb" style="background: linear-gradient(135deg, #7c3aed, #ec4899);">Monolith Web</div>
+        <div class="card-body">
+          <div class="card-tags"><span class="tag">品牌官网</span><span class="tag">2026</span></div>
+          <h3>Monolith 建筑事务所官网</h3>
+          <p>高对比极简数字展厅，融合 WebGL 空间过渡与克制排版体系。</p>
+        </div>
+      </article>
+      <article class="card">
+        <div class="thumb" style="background: linear-gradient(135deg, #0f172a, #334155);">Kora Sans Variable</div>
+        <div class="card-body">
+          <div class="card-tags"><span class="tag">字体实验</span><span class="tag">2025</span></div>
+          <h3>动态可变字体系统 · Kora</h3>
+          <p>随滚动速度与光标距离实时形变的实验性几何无衬线字体。</p>
+        </div>
+      </article>
+      <article class="card">
+        <div class="thumb" style="background: linear-gradient(135deg, #0ea5e9, #6366f1);">Vessel 3D Object</div>
+        <div class="card-body">
+          <div class="card-tags"><span class="tag">空间模型</span><span class="tag">2025</span></div>
+          <h3>数字器物档案 · Vessel</h3>
+          <p>32 件可交互旋转的高精度材质器物模型，呈现纯粹工业质感。</p>
+        </div>
+      </article>
+      <article class="card">
+        <div class="thumb" style="background: linear-gradient(135deg, #f43f5e, #fb923c);">Stillness Reel</div>
+        <div class="card-body">
+          <div class="card-tags"><span class="tag">动态影像</span><span class="tag">2024</span></div>
+          <h3>静止之间 · 空间影像短片</h3>
+          <p>以慢节奏固定机位记录光线在混凝土与金属表面的缓慢推移。</p>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <footer>
+    <div class="footer-inner">
+      <div><h4>Studio Kora</h4><p>独立数字创意与交互设计工作室，立足上海与苏黎世。</p></div>
+      <div><h4>导航</h4><p>精选作品<br/>关于我们<br/>实验档案</p></div>
+      <div><h4>社交</h4><p>Instagram<br/>X / Twitter<br/>小红书</p></div>
+      <div><h4>联系</h4><p>hello@studiokora.design</p></div>
+    </div>
+  </footer>
+</body>
+</html>

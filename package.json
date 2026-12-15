@@ -6,6 +6,7 @@
   "scripts": {
     "dev:ext": "pnpm --filter @taste-agent/extension dev",
     "build": "pnpm -r build",
-    "typecheck": "pnpm --filter @taste-agent/core build && pnpm -r typecheck"
+    "typecheck": "pnpm --filter @taste-agent/core build && pnpm -r typecheck",
+    "bench": "node scripts/benchmark/index.mjs"
   }
 }

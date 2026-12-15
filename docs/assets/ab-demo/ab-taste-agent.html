@@ -1,0 +1,529 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Studio Kora — Taste Agent (B组 · #作品先出场)</title>
+  <style>
+    :root {
+      --canvas-stage: #F6F5F2;
+      --canvas-white: #FFFFFF;
+      --surface-subtle: #E5E5E5;
+      --border-subtle: #E5E5E5;
+      --border-mid: #CCCCCC;
+      --border-strong: #1A1A1A;
+      --ink: #1A1A1A;
+      --muted: #AAAAAA;
+      --reveal: #D4D3CE;
+      --accent: #E62516;
+      --font-display: "Source Han Serif Heavy", "Noto Serif SC", "PingFang SC", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
+      --font-sans: ui-sans-serif, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; box-shadow: none !important; }
+    html { scroll-behavior: smooth; }
+    body {
+      background: var(--canvas-stage);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 15px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+      font-variant-numeric: tabular-nums;
+    }
+    a, button { color: inherit; font: inherit; background: none; border: none; cursor: pointer; text-decoration: none; }
+    :focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
+
+    /* ============ OPENING 100vh STAGE (ZERO TOPBAR, 70%+ OPEN WHITESPACE) ============ */
+    .stage {
+      position: relative;
+      height: 100vh;
+      min-height: 760px;
+      width: 100%;
+      background: var(--canvas-stage);
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    /* Four-corner studio anchors (32px-48px viewport inset) */
+    .corner {
+      position: absolute;
+      z-index: 10;
+      font-size: 13px;
+      letter-spacing: 0.02em;
+    }
+    .corner-tl { top: 36px; left: 48px; }
+    .corner-tr { top: 36px; right: 48px; display: flex; gap: 28px; color: var(--muted); }
+    .corner-bl { bottom: 36px; left: 48px; max-width: 300px; }
+    .corner-br { bottom: 36px; right: 48px; text-align: right; color: var(--muted); font-size: 12px; }
+
+    .brand-mark { font-family: var(--font-display); font-size: 22px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; }
+    .brand-sub { margin-top: 6px; font-size: 11px; color: var(--muted); letter-spacing: 0.06em; text-transform: uppercase; }
+    .corner-tr a { transition: color 180ms ease-out; }
+    .corner-tr a:hover { color: var(--ink); }
+
+    /* Right-edge vertical year axis */
+    .year-rail {
+      position: absolute;
+      right: 48px;
+      top: 50%;
+      transform: translateY(-50%);
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 18px;
+      z-index: 10;
+    }
+    .year-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      transition: color 180ms ease-out;
+    }
+    .year-btn:hover { color: var(--ink); }
+    .year-btn .tick { width: 14px; height: 1px; background: var(--border-mid); transition: width 200ms var(--ease), background 180ms; }
+    .year-btn.active { color: var(--accent); font-weight: 600; }
+    .year-btn.active .tick { width: 26px; background: var(--accent); }
+
+    /* Subtle 1px orbital guide ring + central isolated 3D/stipple sculptural focal subject (24% viewport width) */
+    .stage-center {
+      position: relative;
+      width: min(760px, 64vw);
+      height: min(500px, 62vh);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .orbit-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+    .focal-object {
+      position: relative;
+      z-index: 4;
+      width: 240px;
+      height: 280px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .focal-caption {
+      margin-top: 18px;
+      text-align: center;
+    }
+    .focal-title {
+      font-family: var(--font-display);
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    .focal-meta {
+      margin-top: 3px;
+      font-size: 11px;
+      color: var(--muted);
+      letter-spacing: 0.04em;
+    }
+
+    /* Bare 0px thumbnails resting directly on the 1px orbital track — zero card boxes */
+    .orbit-thumb {
+      position: absolute;
+      width: 92px;
+      cursor: pointer;
+      z-index: 5;
+      transition: opacity 180ms ease-out;
+    }
+    .orbit-thumb .plate {
+      width: 92px;
+      height: 58px;
+      border-radius: 0px;
+      border: 1px solid var(--border-mid);
+      overflow: hidden;
+      background: var(--canvas-white);
+      transition: border-color 180ms ease-out;
+    }
+    .orbit-thumb:hover .plate,
+    .orbit-thumb.active .plate { border-color: var(--ink); }
+    .orbit-thumb .lbl {
+      margin-top: 5px;
+      font-size: 11px;
+      color: var(--muted);
+      white-space: nowrap;
+      transition: color 180ms ease-out;
+    }
+    .orbit-thumb:hover .lbl { color: var(--ink); }
+    .orbit-thumb.active .lbl { color: var(--accent); font-weight: 500; }
+
+    /* Bottom-left concise statement (<= 2 lines) */
+    .stage-statement {
+      font-size: 13px;
+      line-height: 1.55;
+      color: var(--ink);
+    }
+    .stage-statement span { color: var(--muted); }
+
+    /* ============ SCROLLABLE EDITORIAL ARCHIVE (ASYMMETRIC 4-COLUMN GRID) ============ */
+    .archive {
+      background: var(--canvas-white);
+      border-top: 1px solid var(--border-subtle);
+      padding: 96px 48px 112px;
+    }
+    .archive-inner {
+      max-width: 1280px;
+      margin: 0 auto;
+    }
+    .archive-head {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 32px;
+      align-items: end;
+      padding-bottom: 40px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .archive-head h1 {
+      grid-column: span 3;
+      font-family: var(--font-display);
+      font-size: clamp(40px, 4.4vw, 60px);
+      line-height: 1.08;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+    .archive-meta {
+      text-align: right;
+      font-size: 12px;
+      color: var(--muted);
+      letter-spacing: 0.04em;
+    }
+
+    /* Asymmetric 55% Visual Left / 45% Copy Right Exhibition Chapters */
+    .work-row {
+      display: grid;
+      grid-template-columns: 1.22fr 1fr;
+      gap: 64px;
+      align-items: center;
+      padding: 64px 0;
+      border-bottom: 1px solid var(--border-subtle);
+      cursor: pointer;
+    }
+    .work-row:hover .work-visual { border-color: var(--ink); }
+    .work-row:hover .work-arrow { color: var(--accent); }
+    .work-visual {
+      aspect-ratio: 16 / 10;
+      border-radius: 0px;
+      border: 1px solid var(--border-subtle);
+      background: var(--canvas-stage);
+      overflow: hidden;
+      transition: border-color 180ms ease-out;
+    }
+    .work-copy { max-width: 440px; }
+    .work-index {
+      font-size: 11px;
+      color: var(--muted);
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      margin-bottom: 14px;
+    }
+    .work-copy h2 {
+      font-family: var(--font-display);
+      font-size: 28px;
+      line-height: 1.2;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+      margin-bottom: 14px;
+    }
+    .work-copy p {
+      font-size: 15px;
+      line-height: 1.6;
+      color: #555555;
+      margin-bottom: 24px;
+    }
+    .work-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-top: 16px;
+      border-top: 1px solid var(--border-subtle);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .work-arrow { color: var(--ink); font-size: 14px; transition: color 180ms ease-out; }
+
+    /* Minimal single-line studio colophon (no multi-column SaaS footer) */
+    .colophon {
+      max-width: 1280px;
+      margin: 64px auto 0;
+      padding-top: 28px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .colophon a { color: var(--ink); border-bottom: 1px solid var(--border-mid); padding-bottom: 2px; }
+    .colophon a:hover { border-color: var(--accent); color: var(--accent); }
+
+    /* Zero-shadow 1px #1A1A1A detail modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(26, 26, 26, 0.25);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 32px;
+      z-index: 40;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 100%;
+      max-width: 720px;
+      background: var(--canvas-white);
+      border: 1px solid var(--border-strong);
+      border-radius: 3px;
+      padding: 36px 40px;
+    }
+    .modal-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .modal-head h3 { font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
+    .btn-close {
+      border: 1px solid var(--border-mid);
+      border-radius: 3px;
+      padding: 4px 12px;
+      font-size: 12px;
+      color: var(--ink);
+    }
+    .btn-close:hover { border-color: var(--ink); }
+    .modal-body { padding-top: 24px; font-size: 14px; color: #444; line-height: 1.65; }
+  </style>
+</head>
+<body>
+  <!-- 100vh OPENING STAGE: Work Appears First -->
+  <section class="stage" id="top">
+    <div class="corner corner-tl">
+      <div class="brand-mark">Studio Kora</div>
+      <div class="brand-sub">Interactive &amp; Spatial Works</div>
+    </div>
+
+    <nav class="corner corner-tr" aria-label="Primary">
+      <a href="#archive">索引</a>
+      <a href="#contact">联系</a>
+    </nav>
+
+    <div class="year-rail" aria-label="年份">
+      <button class="year-btn active" data-year="2026"><span>2026</span><span class="tick"></span></button>
+      <button class="year-btn" data-year="2025"><span>2025</span><span class="tick"></span></button>
+      <button class="year-btn" data-year="2024"><span>2024</span><span class="tick"></span></button>
+    </div>
+
+    <div class="stage-center">
+      <!-- 1px solid #CCCCCC orbital guide ring -->
+      <svg class="orbit-svg" viewBox="0 0 760 500" aria-hidden="true">
+        <ellipse cx="380" cy="242" rx="310" ry="188" fill="none" stroke="#CCCCCC" stroke-width="1" />
+        <line x1="380" y1="36" x2="380" y2="50" stroke="#1A1A1A" stroke-width="1" />
+        <line x1="373" y1="43" x2="387" y2="43" stroke="#1A1A1A" stroke-width="1" />
+      </svg>
+
+      <!-- Isolated sculptural focal object (~24% viewport width, single vermilion signal <= 5%) -->
+      <button class="focal-object" id="focalTrigger" type="button" aria-label="查看当前领衔作品">
+        <svg width="210" height="210" viewBox="0 0 210 210" aria-hidden="true">
+          <!-- Monochrome point-cloud / geometric architectural sculpture -->
+          <circle cx="105" cy="105" r="78" fill="none" stroke="#1A1A1A" stroke-width="1" stroke-dasharray="2 5" />
+          <ellipse cx="105" cy="105" rx="78" ry="28" fill="none" stroke="#CCCCCC" stroke-width="1" />
+          <ellipse cx="105" cy="105" rx="28" ry="78" fill="none" stroke="#CCCCCC" stroke-width="1" />
+          <!-- Isolated vermilion core artifact -->
+          <polygon points="105,46 148,118 105,156 62,118" fill="#E62516" />
+          <polygon points="105,46 148,118 105,108" fill="#1A1A1A" fill-opacity="0.16" />
+          <line x1="105" y1="24" x2="105" y2="186" stroke="#1A1A1A" stroke-width="1" />
+          <circle cx="105" cy="46" r="2.5" fill="#1A1A1A" />
+          <circle cx="105" cy="156" r="2.5" fill="#1A1A1A" />
+        </svg>
+        <div class="focal-caption">
+          <div class="focal-title" id="focalTitle">01 · Echo Chamber 04</div>
+          <div class="focal-meta" id="focalMeta">交互装置 · 2026</div>
+        </div>
+      </button>
+
+      <!-- 5 bare 0px-radius thumbnails sitting cleanly on the 1px orbital guide -->
+      <button class="orbit-thumb active" style="left: 16px; top: 175px;" data-id="0">
+        <div class="plate">
+          <svg width="92" height="58" viewBox="0 0 92 58"><rect width="92" height="58" fill="#1A1A1A"/><circle cx="46" cy="29" r="14" fill="none" stroke="#E62516" stroke-width="1.5"/><circle cx="46" cy="29" r="4" fill="#FFFFFF"/></svg>
+        </div>
+        <div class="lbl">01 Echo 04</div>
+      </button>
+
+      <button class="orbit-thumb" style="left: 132px; top: 44px;" data-id="1">
+        <div class="plate">
+          <svg width="92" height="58" viewBox="0 0 92 58"><rect width="92" height="58" fill="#FFFFFF"/><rect x="14" y="14" width="38" height="30" fill="#1A1A1A"/><line x1="60" y1="20" x2="80" y2="20" stroke="#CCCCCC" stroke-width="2"/><line x1="60" y1="28" x2="76" y2="28" stroke="#CCCCCC" stroke-width="2"/></svg>
+        </div>
+        <div class="lbl">02 Monolith</div>
+      </button>
+
+      <button class="orbit-thumb" style="right: 132px; top: 44px;" data-id="2">
+        <div class="plate">
+          <svg width="92" height="58" viewBox="0 0 92 58"><rect width="92" height="58" fill="#F6F5F2"/><text x="14" y="40" font-size="28" font-weight="800" fill="#1A1A1A" font-family="system-ui">Aa</text><line x1="56" y1="16" x2="78" y2="42" stroke="#1A1A1A" stroke-width="1"/></svg>
+        </div>
+        <div class="lbl">03 Kora Sans</div>
+      </button>
+
+      <button class="orbit-thumb" style="right: 16px; top: 175px;" data-id="3">
+        <div class="plate">
+          <svg width="92" height="58" viewBox="0 0 92 58"><rect width="92" height="58" fill="#FFFFFF"/><polygon points="46,10 66,44 26,44" fill="none" stroke="#1A1A1A" stroke-width="1.2"/><circle cx="46" cy="32" r="5" fill="#1A1A1A"/></svg>
+        </div>
+        <div class="lbl">04 Vessel 3D</div>
+      </button>
+
+      <button class="orbit-thumb" style="left: 334px; bottom: 4px;" data-id="4">
+        <div class="plate">
+          <svg width="92" height="58" viewBox="0 0 92 58"><rect width="92" height="58" fill="#1A1A1A"/><rect x="12" y="24" width="68" height="10" fill="#F6F5F2"/></svg>
+        </div>
+        <div class="lbl">05 Stillness</div>
+      </button>
+    </div>
+
+    <div class="corner corner-bl">
+      <p class="stage-statement">独立数字创意与空间交互实验。<span>上海 / 苏黎世 · 2024—2026</span></p>
+    </div>
+
+    <div class="corner corner-br">
+      <a href="#archive">向下浏览 5 件作品 ↓</a>
+    </div>
+  </section>
+
+  <!-- SCROLLABLE EDITORIAL ARCHIVE ON #FFFFFF CANVAS -->
+  <section class="archive" id="archive">
+    <div class="archive-inner">
+      <div class="archive-head">
+        <h1>精选作品档案</h1>
+        <div class="archive-meta">05 WORKS · 2024—2026</div>
+      </div>
+
+      <article class="work-row" data-open="0">
+        <div class="work-visual">
+          <svg width="100%" height="100%" viewBox="0 0 640 400" preserveAspectRatio="xMidYMid slice">
+            <rect width="640" height="400" fill="#1A1A1A" />
+            <circle cx="320" cy="200" r="126" fill="none" stroke="#444444" stroke-width="1" stroke-dasharray="3 6" />
+            <circle cx="320" cy="200" r="82" fill="none" stroke="#E62516" stroke-width="1.5" />
+            <circle cx="320" cy="200" r="12" fill="#FFFFFF" />
+            <line x1="160" y1="200" x2="480" y2="200" stroke="#333333" stroke-width="1" />
+          </svg>
+        </div>
+        <div class="work-copy">
+          <div class="work-index">01 / INTERACTIVE INSTALLATION · 2026</div>
+          <h2>声场共振装置 · Echo 04</h2>
+          <p>通过实时声波频谱驱动 1px 空间粒子场，在无文字界面中建立声音与几何的直接映射。</p>
+          <div class="work-foot"><span>WebGL · Audio Reactive · 展陈空间</span><span class="work-arrow">查看详情 →</span></div>
+        </div>
+      </article>
+
+      <article class="work-row" data-open="1">
+        <div class="work-visual">
+          <svg width="100%" height="100%" viewBox="0 0 640 400" preserveAspectRatio="xMidYMid slice">
+            <rect width="640" height="400" fill="#F6F5F2" />
+            <rect x="84" y="68" width="240" height="264" fill="#1A1A1A" />
+            <line x1="364" y1="112" x2="540" y2="112" stroke="#1A1A1A" stroke-width="2" />
+            <line x1="364" y1="140" x2="496" y2="140" stroke="#CCCCCC" stroke-width="1" />
+            <line x1="364" y1="160" x2="520" y2="160" stroke="#CCCCCC" stroke-width="1" />
+            <rect x="364" y="310" width="18" height="18" fill="#E62516" />
+          </svg>
+        </div>
+        <div class="work-copy">
+          <div class="work-index">02 / BRAND WEBSITE · 2026</div>
+          <h2>Monolith 建筑事务所官网</h2>
+          <p>以 4 列隐形建筑网格承载大画幅建筑实景，取消常规导航栏，让建筑比例成为唯一界面语言。</p>
+          <div class="work-foot"><span>Editorial Grid · Architecture · Zurich</span><span class="work-arrow">查看详情 →</span></div>
+        </div>
+      </article>
+
+      <article class="work-row" data-open="2">
+        <div class="work-visual">
+          <svg width="100%" height="100%" viewBox="0 0 640 400" preserveAspectRatio="xMidYMid slice">
+            <rect width="640" height="400" fill="#FFFFFF" />
+            <text x="68" y="252" font-size="164" font-weight="800" letter-spacing="-6" fill="#1A1A1A" font-family="system-ui">Kora</text>
+            <line x1="68" y1="274" x2="572" y2="274" stroke="#E5E5E5" stroke-width="1" />
+            <text x="68" y="302" font-size="13" fill="#AAAAAA" letter-spacing="2" font-family="system-ui">VARIABLE AXIS · WEIGHT 400—900</text>
+          </svg>
+        </div>
+        <div class="work-copy">
+          <div class="work-index">03 / TYPE EXPERIMENT · 2025</div>
+          <h2>动态可变字体系统 · Kora</h2>
+          <p>针对大字阶展示标题与高密度正文的双重字距校准实验，保持 1.05 紧凑行高下的清晰字怀。</p>
+          <div class="work-foot"><span>Variable Font · Specimen</span><span class="work-arrow">查看详情 →</span></div>
+        </div>
+      </article>
+
+      <div class="colophon" id="contact">
+        <span>Studio Kora © 2026 · 零投影纯平结构</span>
+        <a href="mailto:hello@studiokora.design">hello@studiokora.design ↗</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- 1px #1A1A1A Zero-Shadow Modal -->
+  <div class="modal-backdrop" id="modalBackdrop" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div class="modal-head">
+        <div>
+          <div id="modalMeta" style="font-size:11px;color:#AAAAAA;letter-spacing:0.06em;margin-bottom:6px;"></div>
+          <h3 id="modalTitle"></h3>
+        </div>
+        <button class="btn-close" id="modalClose" type="button">关闭</button>
+      </div>
+      <div class="modal-body" id="modalDesc"></div>
+    </div>
+  </div>
+
+  <script>
+    const WORKS = [
+      { title: '01 · Echo Chamber 04', meta: '交互装置 · 2026', desc: '通过实时声波频谱驱动 1px 空间粒子场，在 70% 留白画布上让声音直接化为可交互几何结构。' },
+      { title: '02 · Monolith 建筑事务所', meta: '品牌官网 · 2026', desc: '以 4 列隐形建筑网格承载大画幅实景，零投影、零圆角卡片，严格限制强调色面积低于 5%。' },
+      { title: '03 · Kora 可变字体系统', meta: '字体实验 · 2025', desc: '探索展示级大字阶（3.5:1–4.5:1）与正文可读性之间的精密平衡，零冗余装饰。' },
+      { title: '04 · Vessel 数字器物档案', meta: '空间模型 · 2025', desc: '32 件独立悬浮于暖白纸面上的工业器物模型，作品先于一切解释文字出场。' },
+      { title: '05 · Stillness 空间短片', meta: '动态影像 · 2024', desc: '8–10 秒长镜头停顿与低饱和灰阶推移，呈现光线在空间立面的克制呼吸。' },
+    ];
+    let current = 0;
+    const modal = document.getElementById('modalBackdrop');
+    const openModal = (i) => {
+      const w = WORKS[i];
+      document.getElementById('modalTitle').textContent = w.title;
+      document.getElementById('modalMeta').textContent = w.meta;
+      document.getElementById('modalDesc').textContent = w.desc;
+      modal.classList.add('open');
+    };
+    document.querySelectorAll('.orbit-thumb').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        current = Number(btn.dataset.id);
+        document.querySelectorAll('.orbit-thumb').forEach((b) => b.classList.toggle('active', b === btn));
+        document.getElementById('focalTitle').textContent = WORKS[current].title;
+        document.getElementById('focalMeta').textContent = WORKS[current].meta;
+      });
+    });
+    document.getElementById('focalTrigger').addEventListener('click', () => openModal(current));
+    document.querySelectorAll('.work-row').forEach((row) => {
+      row.addEventListener('click', () => openModal(Number(row.dataset.open)));
+    });
+    document.getElementById('modalClose').addEventListener('click', () => modal.classList.remove('open'));
+    modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('open'); });
+    document.querySelectorAll('.year-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.year-btn').forEach((b) => b.classList.toggle('active', b === btn));
+      });
+    });
+    if (location.search.includes('archive')) {
+      document.querySelector('.stage').style.display = 'none';
+    }
+  </script>
+</body>
+</html>
