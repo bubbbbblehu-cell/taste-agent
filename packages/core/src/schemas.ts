@@ -125,6 +125,8 @@ export const UsageOperationSchema = z.enum([
   'distill',
   'compile',
   'point_chat',
+  'curate',
+  'calibrate',
 ]);
 
 export const MAX_USAGE_LOG_ENTRIES = 500;
@@ -292,6 +294,165 @@ export const SyncIndexSchema = z.object({
     })
   ),
 });
+
+export const CuratorSourceKindSchema = z.enum(['rss', 'arena_channel', 'gallery_html']);
+
+export const CuratorSourceSchema = z.object({
+  id: z.string(),
+  name: z.string().min(1).max(80),
+  url: z.string().url(),
+  kind: CuratorSourceKindSchema,
+  description: z.string().max(200).optional(),
+  tags: z.array(z.string()).default([]),
+  enabled: z.boolean().default(true),
+  builtin: z.boolean().default(false),
+  lastFetchedAt: z.string().optional(),
+  lastError: z.string().optional(),
+});
+
+export const CuratorCandidateStatusSchema = z.enum(['pending', 'saved', 'skipped', 'disliked']);
+
+export const CuratorCandidateSchema = z.object({
+  id: z.string(),
+  runId: z.string(),
+  mode: z.enum(['capsule', 'scene', 'resurface']),
+  targetCapsuleId: z.string().optional(),
+  sceneQuery: z.string().optional(),
+  sourceId: z.string(),
+  sourceName: z.string(),
+  url: z.string(),
+  canonicalUrl: z.string(),
+  title: z.string(),
+  summary: z.string().optional(),
+  imageUrl: z.string().optional(),
+  /** Local blob key in IndexedDB for cached <=512px WebP preview. */
+  previewBlobKey: z.string().optional(),
+  /** Set when mode === 'resurface' to link back to an existing local asset. */
+  resurfaceAssetId: z.string().optional(),
+  tags: z.array(z.string()).default([]),
+  matchScore: z.number().min(1).max(10),
+  reason: z.string(),
+  matchedPrinciples: z.array(z.string()).default([]),
+  surfaceArchetype: SurfaceArchetypeSchema.optional(),
+  status: CuratorCandidateStatusSchema.default('pending'),
+  savedAssetId: z.string().optional(),
+  createdAt: z.string(),
+});
+
+export const CuratorFeedbackSchema = z.object({
+  id: z.string(),
+  canonicalUrl: z.string(),
+  title: z.string(),
+  sourceName: z.string(),
+  verdict: z.enum(['saved', 'skipped', 'disliked']),
+  reason: z.string().max(240).optional(),
+  capsuleId: z.string().optional(),
+  tags: z.array(z.string()).default([]),
+  createdAt: z.string(),
+});
+
+export const CuratorScheduleFrequencySchema = z.enum(['off', 'daily', '3days', 'weekly']);
+
+export const CuratorScheduleSchema = z.object({
+  frequency: CuratorScheduleFrequencySchema.default('daily'),
+  capsuleId: z.string().optional(),
+  lastAutoRunAt: z.string().optional(),
+  lastAutoError: z.string().optional(),
+});
+
+export const DEFAULT_CURATOR_SCHEDULE: z.infer<typeof CuratorScheduleSchema> = {
+  frequency: 'daily',
+};
+
+export const CalibrationChoiceSchema = z.enum(['left', 'right', 'neither', 'skip']);
+
+export const CalibrationPairRecordSchema = z.object({
+  leftAssetId: z.string(),
+  rightAssetId: z.string(),
+  axisHint: z.string(),
+  choice: CalibrationChoiceSchema,
+});
+
+export const CalibrationSuggestionSchema = z.object({
+  text: z.string().min(4).max(200),
+  evidence: z.string().max(120),
+});
+
+export const CalibrationSessionSchema = z.object({
+  id: z.string(),
+  capsuleId: z.string().optional(),
+  pairs: z.array(CalibrationPairRecordSchema),
+  headline: z.string().optional(),
+  appliedPrinciples: z.array(z.string()).default([]),
+  appliedAntiPatterns: z.array(z.string()).default([]),
+  createdAt: z.string(),
+});
+
+export const SyncedFeedCandidateSchema = CuratorCandidateSchema.extend({
+  /** Local WebP thumbnail path relative to TASTE_AGENT_DIR (e.g. feed/media/<id>.webp). */
+  mediaPath: z.string().regex(/^feed\/media\/[A-Za-z0-9_-]{1,128}\.webp$/).optional(),
+});
+
+export const SyncedFeedFileSchema = z.object({
+  version: z.literal(1),
+  updatedAt: z.string(),
+  candidates: z.array(SyncedFeedCandidateSchema),
+});
+
+/** Single-segment filename for safe inbox/media/<file> resolution (prevents path traversal). */
+export const SafeFilenameSchema = z.string().regex(/^[A-Za-z0-9._-]{1,128}$/).refine((s) => !s.includes('..'));
+
+/**
+ * Dropped by Codex (or other local workflows) into `<TASTE_AGENT_DIR>/inbox/*.json`
+ * so Taste Agent workbench absorbs new photos, URLs, and notes on next sync.
+ */
+export const ExternalInboxItemSchema = z.object({
+  kind: z.literal('asset').default('asset'),
+  id: z.string().min(1).max(128).optional(),
+  title: z.string().min(1).max(200),
+  url: z.string().url().optional(),
+  mediaType: z.enum(['website', 'image']).default('image'),
+  /** Filename inside `<TASTE_AGENT_DIR>/inbox/media/<imageFile>` */
+  imageFile: SafeFilenameSchema.optional(),
+  likes: z.string().max(600).optional(),
+  dislikes: z.string().max(600).optional(),
+  capsuleId: z.string().optional(),
+  capsuleName: z.string().max(120).optional(),
+  sourceLabel: z.string().max(80).default('Codex'),
+  createdAt: z.string().optional(),
+});
+
+/**
+ * Feedback dropped by Codex into `<TASTE_AGENT_DIR>/inbox/feedback-*.json`
+ * so mobile/Codex thumbs-down or skip decisions train Taste Feed locally.
+ */
+export const ExternalFeedbackItemSchema = z.object({
+  kind: z.literal('feedback'),
+  canonicalUrl: z.string().min(1),
+  title: z.string().min(1).max(200),
+  verdict: z.enum(['saved', 'skipped', 'disliked']),
+  reason: z.string().max(240).optional(),
+  capsuleId: z.string().optional(),
+  tags: z.array(z.string()).default([]),
+  sourceLabel: z.string().max(80).default('Codex'),
+  createdAt: z.string().optional(),
+});
+
+export type CuratorSourceKind = z.infer<typeof CuratorSourceKindSchema>;
+export type CuratorSource = z.infer<typeof CuratorSourceSchema>;
+export type CuratorCandidateStatus = z.infer<typeof CuratorCandidateStatusSchema>;
+export type CuratorCandidate = z.infer<typeof CuratorCandidateSchema>;
+export type CuratorFeedback = z.infer<typeof CuratorFeedbackSchema>;
+export type CuratorScheduleFrequency = z.infer<typeof CuratorScheduleFrequencySchema>;
+export type CuratorSchedule = z.infer<typeof CuratorScheduleSchema>;
+export type CalibrationChoice = z.infer<typeof CalibrationChoiceSchema>;
+export type CalibrationPairRecord = z.infer<typeof CalibrationPairRecordSchema>;
+export type CalibrationSuggestion = z.infer<typeof CalibrationSuggestionSchema>;
+export type CalibrationSession = z.infer<typeof CalibrationSessionSchema>;
+export type SyncedFeedCandidate = z.infer<typeof SyncedFeedCandidateSchema>;
+export type SyncedFeedFile = z.infer<typeof SyncedFeedFileSchema>;
+export type ExternalInboxItem = z.infer<typeof ExternalInboxItemSchema>;
+export type ExternalFeedbackItem = z.infer<typeof ExternalFeedbackItemSchema>;
 
 export type SourcePlatform = z.infer<typeof SourcePlatformSchema>;
 export type SourceEntry = z.infer<typeof SourceEntrySchema>;

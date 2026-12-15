@@ -5,6 +5,7 @@ import { db } from '../storage/db';
 import {
   AUTO_SYNC_KEY,
   SYNC_STATUS_KEY,
+  codexSkillMarkdown,
   pickSyncDirectory,
   readSyncDirectory,
   readSyncSnapshot,
@@ -101,7 +102,11 @@ export function LocalSyncSettings() {
     }
   }
 
-  async function copy(client: 'cursor' | 'claude'): Promise<void> {
+  function tomlString(value: string): string {
+    return JSON.stringify(value);
+  }
+
+  async function copy(client: 'cursor' | 'claude' | 'codex-toml' | 'codex-cli'): Promise<void> {
     const server = paths.server?.trim() ?? '';
     const localDir = paths.directory?.trim() ?? '';
     const node = paths.node?.trim() || 'node';
@@ -110,12 +115,30 @@ export function LocalSyncSettings() {
       return;
     }
     const env = localDir ? { TASTE_AGENT_DIR: localDir } : undefined;
-    const config = client === 'cursor'
-      ? JSON.stringify({ mcpServers: { 'taste-agent': { command: node, args: [server], env } } }, null, 2)
-      : `claude mcp add${localDir ? ` --env ${shellQuote(`TASTE_AGENT_DIR=${localDir}`)}` : ''} --transport stdio taste-agent -- ${shellQuote(node)} ${shellQuote(server)}`;
+    let config: string;
+    let label: string;
+    if (client === 'cursor') {
+      config = JSON.stringify({ mcpServers: { 'taste-agent': { command: node, args: [server], env } } }, null, 2);
+      label = '已复制 Cursor mcp.json';
+    } else if (client === 'claude') {
+      config = `claude mcp add${localDir ? ` --env ${shellQuote(`TASTE_AGENT_DIR=${localDir}`)}` : ''} --transport stdio taste-agent -- ${shellQuote(node)} ${shellQuote(server)}`;
+      label = '已复制 Claude Code 命令';
+    } else if (client === 'codex-toml') {
+      const lines = [
+        '[mcp_servers.taste-agent]',
+        `command = ${tomlString(node)}`,
+        `args = [${tomlString(server)}]`,
+      ];
+      if (localDir) lines.push(`env = { TASTE_AGENT_DIR = ${tomlString(localDir)} }`);
+      config = lines.join('\n');
+      label = '已复制 Codex config.toml 片段（粘贴到 ~/.codex/config.toml）';
+    } else {
+      config = `codex mcp add taste-agent${localDir ? ` --env ${shellQuote(`TASTE_AGENT_DIR=${localDir}`)}` : ''} -- ${shellQuote(node)} ${shellQuote(server)}`;
+      label = '已复制 Codex CLI 命令';
+    }
     try {
       await navigator.clipboard.writeText(config);
-      setMessage(client === 'cursor' ? '已复制 Cursor mcp.json' : '已复制 Claude Code 命令');
+      setMessage(label);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
     }
@@ -126,7 +149,7 @@ export function LocalSyncSettings() {
       <h2 className="text-[15px] font-medium">本地同步与 MCP</h2>
       <p className="mt-2 max-w-[640px] text-[13px] leading-6 text-muted">
         先在本机创建并选择 <code>~/.taste-agent/</code>，也可以授权自定义目录。
-        工作台会把胶囊、参考详情和本地缩略图写入该目录。
+        工作台会把胶囊、参考详情、Taste Feed 与本地缩略图写入该目录，并自动吸收 Codex 丢进 <code>inbox/</code> 的图片、链接与反馈。
       </p>
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <Button disabled={busy} onClick={() => void sync(true)}>{directory ? '更换目录' : '选择目录并同步'}</Button>
@@ -157,8 +180,17 @@ export function LocalSyncSettings() {
           </label>
         ))}
         <div className="flex flex-wrap gap-2">
+          <Button variant="primary" onClick={() => void copy('codex-toml')}>复制 Codex config.toml</Button>
+          <Button onClick={() => void copy('codex-cli')}>复制 Codex CLI 命令</Button>
           <Button onClick={() => void copy('cursor')}>复制 Cursor mcp.json</Button>
           <Button onClick={() => void copy('claude')}>复制 Claude Code 配置</Button>
+          <Button
+            onClick={() =>
+              download('SKILL.md', codexSkillMarkdown(paths.directory?.trim() || '~/.taste-agent'))
+            }
+          >
+            下载 Codex SKILL.md
+          </Button>
         </div>
         <div className="flex flex-wrap items-center gap-2 pt-3">
           <select aria-label="选择导出胶囊" className={`${inputClass} max-w-64`} value={capsule?.id ?? ''}

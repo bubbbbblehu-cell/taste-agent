@@ -31,6 +31,7 @@ IG / X / 小红书收藏 + Chrome 书签（网站 & 视频）
 | 🗓️ [`docs/DEVELOPMENT_PLAN.md`](./docs/DEVELOPMENT_PLAN.md) | Day 1–Day 7 细化到文件级的 V1 开发排期与每日验收标准（DoD） |
 | 🎨 [`docs/AB_DEMO.md`](./docs/AB_DEMO.md) | A/B 效果对比演示（含真实 Chrome 渲染截屏、可交互 HTML 原型与方法论说明） |
 | 📊 [`docs/BENCHMARK.md`](./docs/BENCHMARK.md) | TasteBench（F12）本地可复现评测基准指南（3 组消融、Chrome 硬指标审计、匿名盲选页与位置互换 VLM 裁判） |
+| 🧩 [`docs/CODEX_INTEGRATION.md`](./docs/CODEX_INTEGRATION.md) | Codex 原生集成指南（多模态 MCP `get_taste_feed`、反向收件箱 `inbox/` 与每日定时 Automation Skill） |
 | 🧭 [`AGENTS.md`](./AGENTS.md) | 仓库级 AI 协作准则（Cursor / Claude Code 拉取仓库后自动遵守的架构边界） |
 
 ---

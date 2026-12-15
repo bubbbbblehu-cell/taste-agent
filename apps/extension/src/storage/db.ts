@@ -1,5 +1,8 @@
 import Dexie, { type Table } from 'dexie';
 import {
+  CuratorScheduleSchema,
+  DEFAULT_CURATOR_SCHEDULE,
+  DEFAULT_CURATOR_SOURCES,
   DEFAULT_HARVEST_FILTER_SETTINGS,
   DEFAULT_MODEL_SETTINGS,
   HarvestFilterSettingsSchema,
@@ -11,6 +14,11 @@ import {
   estimateCostUsd,
   trialModelSettings,
   type AssetItem,
+  type CalibrationSession,
+  type CuratorCandidate,
+  type CuratorFeedback,
+  type CuratorSchedule,
+  type CuratorSource,
   type HarvestFilterSettings,
   type ModelSettings,
   type ProviderConfig,
@@ -75,6 +83,10 @@ export class TasteAgentDB extends Dexie {
   queue!: Table<QueueItem, string>;
   analysis!: Table<AnalysisJob, string>;
   usageLog!: Table<UsageLogEntry, string>;
+  curatorSources!: Table<CuratorSource, string>;
+  curatorCandidates!: Table<CuratorCandidate, string>;
+  curatorFeedback!: Table<CuratorFeedback, string>;
+  calibrationSessions!: Table<CalibrationSession, string>;
 
   constructor() {
     super('taste-agent-local-db');
@@ -94,7 +106,48 @@ export class TasteAgentDB extends Dexie {
     this.version(4).stores({
       usageLog: 'id, at, operation, model',
     });
+    this.version(5).stores({
+      curatorSources: 'id, kind, enabled',
+      curatorCandidates: 'id, runId, status, canonicalUrl, createdAt',
+      curatorFeedback: 'id, &canonicalUrl, verdict, createdAt',
+    });
+    this.version(6).stores({
+      calibrationSessions: 'id, capsuleId, createdAt',
+    });
   }
+}
+
+const RETIRED_BUILTIN_SOURCE_IDS = ['src_godly', 'src_siteinspire', 'src_hoverstates', 'src_itsnicethat'];
+
+export async function ensureDefaultCuratorSources(): Promise<CuratorSource[]> {
+  const existing = await db.curatorSources.toArray();
+  if (existing.length === 0) {
+    await db.curatorSources.bulkPut(DEFAULT_CURATOR_SOURCES);
+    return DEFAULT_CURATOR_SOURCES;
+  }
+  const hasRetired = existing.some((s) => s.builtin && RETIRED_BUILTIN_SOURCE_IDS.includes(s.id));
+  if (hasRetired) {
+    await db.transaction('rw', db.curatorSources, async () => {
+      await db.curatorSources.bulkDelete(RETIRED_BUILTIN_SOURCE_IDS);
+      const remainingIds = new Set((await db.curatorSources.toArray()).map((s) => s.id));
+      const toAdd = DEFAULT_CURATOR_SOURCES.filter((s) => !remainingIds.has(s.id));
+      if (toAdd.length > 0) await db.curatorSources.bulkPut(toAdd);
+    });
+    return db.curatorSources.toArray();
+  }
+  return existing;
+}
+
+export const CURATOR_SCHEDULE_KEY = 'curatorSchedule';
+
+export async function getCuratorSchedule(): Promise<CuratorSchedule> {
+  const record = await db.settings.get(CURATOR_SCHEDULE_KEY);
+  const parsed = CuratorScheduleSchema.safeParse(record?.value);
+  return parsed.success ? parsed.data : DEFAULT_CURATOR_SCHEDULE;
+}
+
+export async function saveCuratorSchedule(value: CuratorSchedule): Promise<void> {
+  await db.settings.put({ key: CURATOR_SCHEDULE_KEY, value: CuratorScheduleSchema.parse(value) });
 }
 
 export const db = new TasteAgentDB();

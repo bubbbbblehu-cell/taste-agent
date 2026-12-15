@@ -1,19 +1,28 @@
 import {
+  ExternalFeedbackItemSchema,
+  ExternalInboxItemSchema,
   SyncIndexSchema,
   SyncRecordIdSchema,
+  SyncedFeedFileSchema,
   SyncedReferenceSchema,
   TasteCapsuleSchema,
+  canonicalizeUrl,
   renderHandoffBundle,
   type AssetItem,
+  type CuratorCandidate,
+  type CuratorFeedback,
   type PromptTarget,
   type SyncIndex,
+  type SyncedFeedCandidate,
   type TasteCapsule,
 } from '@taste-agent/core';
-import { db } from './db';
+import { kickBookmarkQueue } from '../messages';
+import { db, type QueueItem } from './db';
 
 type Directory = FileSystemDirectoryHandle & {
   queryPermission(options: { mode: 'readwrite' }): Promise<PermissionState>;
   requestPermission(options: { mode: 'readwrite' }): Promise<PermissionState>;
+  entries(): AsyncIterableIterator<[string, FileSystemHandle]>;
 };
 
 export const SYNC_DIRECTORY_KEY = 'localSyncDirectory';
@@ -52,14 +61,201 @@ function byId(a: { id: string }, b: { id: string }): number {
 }
 
 export function readSyncSnapshot() {
-  return db.transaction('r', db.capsules, db.assets, db.blobs, async () => {
+  return db.transaction('r', [db.capsules, db.assets, db.blobs, db.curatorCandidates], async () => {
     const capsules = (await db.capsules.toArray()).sort(byId);
     const assetIds = [...new Set(capsules.flatMap((capsule) => capsule.assetIds))];
     const assets = (await db.assets.bulkGet(assetIds)).filter((asset): asset is AssetItem => !!asset).sort(byId);
-    const mediaKeys = [...new Set(assets.flatMap(assetMediaKeys))];
+    const feedCandidates = (await db.curatorCandidates.where('status').anyOf('pending', 'saved').toArray())
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.matchScore - a.matchScore)
+      .slice(0, 20);
+    const mediaKeys = [
+      ...new Set([
+        ...assets.flatMap(assetMediaKeys),
+        ...feedCandidates.map((c) => c.previewBlobKey).filter((k): k is string => !!k),
+      ]),
+    ];
     const media = new Map((await db.blobs.bulkGet(mediaKeys)).flatMap((item) => item ? [[item.key, item.blob]] : []));
-    return { capsules, assets, media };
+    return { capsules, assets, feedCandidates, media };
   });
+}
+
+async function compressInboxImage(rawBlob: Blob): Promise<{ blob: Blob; width: number; height: number } | null> {
+  try {
+    const bitmap = await createImageBitmap(rawBlob);
+    try {
+      const shortEdge = Math.min(bitmap.width, bitmap.height);
+      const scale = shortEdge > 768 ? 768 / shortEdge : 1;
+      const width = Math.max(1, Math.round(bitmap.width * scale));
+      const height = Math.max(1, Math.round(bitmap.height * scale));
+      const canvas = new OffscreenCanvas(width, height);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(bitmap, 0, 0, width, height);
+      const blob = await canvas.convertToBlob({ type: 'image/webp', quality: 0.82 });
+      return { blob, width, height };
+    } finally {
+      bitmap.close();
+    }
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Absorbs items dropped by Codex (or other local workflows) into `<syncDir>/inbox/*.json`
+ * and `<syncDir>/inbox/media/<file>`, then deletes processed inbox files to prevent duplicates.
+ */
+async function ingestExternalInbox(directory: Directory): Promise<{ importedAssets: number; importedFeedback: number }> {
+  const inboxDir = (await directory.getDirectoryHandle('inbox', { create: true })) as Directory;
+  const inboxMediaDir = await inboxDir.getDirectoryHandle('media', { create: true });
+
+  let importedAssets = 0;
+  let importedFeedback = 0;
+  let queuedWebsites = false;
+
+  const capsules = await db.capsules.toArray();
+  const entries: Array<[string, FileSystemHandle]> = [];
+  for await (const pair of inboxDir.entries()) entries.push(pair);
+
+  for (const [name, handle] of entries) {
+    if (handle.kind !== 'file' || !name.endsWith('.json')) continue;
+    const raw = await readRecord(inboxDir, name);
+    if (!raw || typeof raw !== 'object') continue;
+    const now = new Date().toISOString();
+
+    // Case 1: External feedback (liked/skipped/disliked from Codex)
+    const fbParsed = ExternalFeedbackItemSchema.safeParse(raw);
+    if (fbParsed.success) {
+      const item = fbParsed.data;
+      const fb: CuratorFeedback = {
+        id: crypto.randomUUID(),
+        canonicalUrl: item.canonicalUrl,
+        title: item.title,
+        sourceName: item.sourceLabel,
+        verdict: item.verdict,
+        reason: item.reason,
+        capsuleId: item.capsuleId,
+        tags: item.tags,
+        createdAt: item.createdAt ?? now,
+      };
+      await db.transaction('rw', [db.curatorFeedback, db.curatorCandidates], async () => {
+        await db.curatorFeedback.put(fb);
+        const matched = await db.curatorCandidates.where('canonicalUrl').equals(item.canonicalUrl).toArray();
+        for (const c of matched) {
+          await db.curatorCandidates.update(c.id, { status: item.verdict });
+        }
+      });
+      await removeFile(inboxDir, name);
+      importedFeedback++;
+      continue;
+    }
+
+    // Case 2: New visual/website reference dropped from Codex
+    const itemParsed = ExternalInboxItemSchema.safeParse(raw);
+    if (!itemParsed.success) continue;
+    const item = itemParsed.data;
+
+    const targetCapsule =
+      (item.capsuleId ? capsules.find((c) => c.id === item.capsuleId) : undefined) ??
+      (item.capsuleName
+        ? capsules.find((c) => c.name.toLowerCase().includes(item.capsuleName!.toLowerCase()))
+        : undefined);
+
+    const assetId = crypto.randomUUID();
+    const canonicalUrl = item.url
+      ? (canonicalizeUrl(item.url) ?? item.url)
+      : `https://codex.local/inbox/${encodeURIComponent(item.id || assetId)}`;
+
+    const existing = await db.assets.where('canonicalUrl').equals(canonicalUrl).first();
+    if (existing) {
+      if (targetCapsule && !existing.capsuleIds.includes(targetCapsule.id)) {
+        await db.transaction('rw', [db.assets, db.capsules], async () => {
+          await db.assets.update(existing.id, { capsuleIds: [...existing.capsuleIds, targetCapsule.id] });
+          if (!targetCapsule.assetIds.includes(existing.id)) {
+            await db.capsules.update(targetCapsule.id, {
+              assetIds: [...targetCapsule.assetIds, existing.id],
+              updatedAt: now,
+            });
+          }
+        });
+      }
+      await removeFile(inboxDir, name);
+      if (item.imageFile) await removeFile(inboxMediaDir, item.imageFile).catch(() => undefined);
+      continue;
+    }
+
+    let compressed: { blob: Blob; width: number; height: number } | null = null;
+    if (item.imageFile) {
+      const imgFile = await openFile(inboxMediaDir, item.imageFile);
+      if (imgFile) compressed = await compressInboxImage(imgFile);
+    }
+
+    const coverKey = `${assetId}:cover`;
+    const asset: AssetItem = {
+      id: assetId,
+      sourcePlatform: item.url ? 'web' : 'local',
+      sourceEntry: 'quick_capture',
+      sourcePath: [item.sourceLabel || 'Codex', '收件箱'],
+      mediaType: item.mediaType,
+      canonicalUrl,
+      sourceUrl: item.url,
+      title: item.title,
+      capturedAt: item.createdAt ?? now,
+      localMedia: compressed ? { coverBlobKey: coverKey, frameBlobKeys: [coverKey] } : {},
+      userNote:
+        item.likes || item.dislikes
+          ? { likes: item.likes, dislikes: item.dislikes }
+          : undefined,
+      status: 'pending',
+      capsuleIds: targetCapsule ? [targetCapsule.id] : [],
+    };
+
+    await db.transaction('rw', [db.assets, db.blobs, db.capsules], async () => {
+      if (compressed) {
+        await db.blobs.put({
+          key: coverKey,
+          mimeType: 'image/webp',
+          blob: compressed.blob,
+          width: compressed.width,
+          height: compressed.height,
+          createdAt: now,
+        });
+      }
+      await db.assets.put(asset);
+      if (targetCapsule && !targetCapsule.assetIds.includes(assetId)) {
+        await db.capsules.update(targetCapsule.id, {
+          assetIds: [...targetCapsule.assetIds, assetId],
+          updatedAt: now,
+        });
+      }
+    });
+
+    // If a website URL was dropped without a screenshot, enqueue background CSS & screenshot capture
+    if (item.mediaType === 'website' && item.url && !compressed) {
+      const qItem: QueueItem = {
+        id: crypto.randomUUID(),
+        url: item.url,
+        canonicalUrl,
+        title: item.title,
+        sourceEntry: 'quick_capture',
+        sourcePath: [item.sourceLabel || 'Codex', '收件箱'],
+        status: 'queued',
+        assetId,
+        addedAt: now,
+      };
+      await db.queue.put(qItem);
+      queuedWebsites = true;
+    }
+
+    await removeFile(inboxDir, name);
+    if (item.imageFile) await removeFile(inboxMediaDir, item.imageFile).catch(() => undefined);
+    importedAssets++;
+  }
+
+  if (queuedWebsites) {
+    void kickBookmarkQueue().catch(() => undefined);
+  }
+  return { importedAssets, importedFeedback };
 }
 
 async function openFile(directory: FileSystemDirectoryHandle, name: string): Promise<File | null> {
@@ -144,18 +340,88 @@ export function skillMarkdown(capsule: TasteCapsule, members: readonly AssetItem
   return `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n---\n\n${tasteMarkdown(capsule, members)}`;
 }
 
-export async function syncLocalDirectory(expected?: Directory): Promise<{ changed: number; capsules: number; references: number }> {
+export function codexSkillMarkdown(syncDirHint = '~/.taste-agent'): string {
+  return `---
+name: taste-agent
+description: "Connect Codex to your personal local-first Taste Agent: read Taste Capsules & reference screenshots before UI work, run daily Taste Feed discovery digests via Codex Automations, and save user photos/links/feedback back into ${syncDirHint}/inbox/."
+---
+
+# Taste Agent — Personal Design Taste & Discovery Skill for Codex
+
+You are connected to the user's **local-first Taste Agent** via the \`taste-agent\` MCP server and local sync directory \`${syncDirHint}\` (override via \`TASTE_AGENT_DIR\`).
+
+## 1. Before Designing or Writing Any UI Code
+1. Call \`list_taste_capsules\` to see the user's scene-isolated Taste Capsules.
+2. Pick the capsule matching the task's surface archetype (\`showcase\`, \`editorial\`, \`product_app\`, etc.) and call \`get_capsule_prompt(capsule_id, target="ui_code", include_images=true)\`.
+3. Inspect BOTH the compiled rules/Anti-Patterns AND the inline reference screenshots + measured CSS tokens before writing code. Never violate the capsule's Anti-Patterns.
+
+## 2. Daily Taste Feed Digest (Great for Codex Automations)
+When asked for a daily design digest or new inspirations (including scheduled Codex Automations):
+1. Call \`list_taste_capsules\` and \`get_taste_feed(status="pending", limit=8, include_images=true)\`.
+2. Present the top 5–6 highest-signal references with: title, URL, match score, 1-line reason referencing the user's specific capsule principles, and what to borrow vs avoid.
+3. If \`get_taste_feed\` is empty or the user asks to find fresh references for a specific brief, read the target capsule's principles & Anti-Patterns first, search the web for 5–6 authentic high-craft websites matching those constraints (avoiding generic SaaS/AI templates), and present them cleanly.
+4. End by inviting the user to reply with any photo/screenshot, URL, or quick feedback (e.g. "save #2 to 作品先出场" or "dislike #4 too glossy").
+
+## 3. Saving Photos, Links & Feedback Back to Taste Agent (\`inbox/\`)
+Because the \`taste-agent\` MCP server is strictly read-only, whenever the user sends you an image/screenshot, shares a URL to save, or gives like/dislike feedback on a Taste Feed item:
+- Write a JSON file into \`${syncDirHint}/inbox/<timestamp>-<slug>.json\` (create \`inbox/\` and \`inbox/media/\` if needed).
+- **To save a photo or website**:
+  - If an image file is attached, copy it into \`${syncDirHint}/inbox/media/<safe-filename>.png\` (single-segment filename: \`[A-Za-z0-9._-]+\`).
+  - Write \`${syncDirHint}/inbox/<id>.json\`:
+    \`\`\`json
+    {
+      "kind": "asset",
+      "title": "Short descriptive title",
+      "url": "https://example.com (optional for pure images)",
+      "mediaType": "image",
+      "imageFile": "safe-filename.png",
+      "likes": "What the user liked or asked to capture",
+      "dislikes": "Optional anti-pattern note",
+      "capsuleName": "Optional target capsule name",
+      "sourceLabel": "Codex"
+    }
+    \`\`\`
+- **To record dislike / skip feedback on a Taste Feed item**:
+  - Write \`${syncDirHint}/inbox/feedback-<id>.json\`:
+    \`\`\`json
+    {
+      "kind": "feedback",
+      "canonicalUrl": "https://...",
+      "title": "Item title",
+      "verdict": "disliked",
+      "reason": "Too glossy / generic gradient template",
+      "sourceLabel": "Codex"
+    }
+    \`\`\`
+- Confirm concisely to the user that the item has been queued in \`${syncDirHint}/inbox/\` and will be absorbed automatically next time they open Taste Agent.
+`;
+}
+
+export async function syncLocalDirectory(expected?: Directory): Promise<{
+  changed: number;
+  capsules: number;
+  references: number;
+  feedCount: number;
+  importedAssets: number;
+  importedFeedback: number;
+}> {
   return navigator.locks.request('taste-agent-sync', async () => {
     const directory = await readSyncDirectory();
     if (!directory) throw new Error(`请先选择 ${DIRECTORY_HINT} 或自定义目录`);
     if (expected && !await directory.isSameEntry(expected)) throw new Error('同步目录已更改，请重试');
     if (await directory.queryPermission(READ_WRITE) !== 'granted') throw new Error('请重新授权目录写入');
 
+    // Step 1: Absorb any new photos, links, or feedback dropped by Codex into inbox/
+    const { importedAssets, importedFeedback } = await ingestExternalInbox(directory);
+
+    // Step 2: Export capsules, references, and Taste Feed snapshot
     const snapshot = await readSyncSnapshot();
     for (const item of [...snapshot.capsules, ...snapshot.assets]) SyncRecordIdSchema.parse(item.id);
     const capsuleDir = await directory.getDirectoryHandle('capsules', { create: true });
     const referenceDir = await directory.getDirectoryHandle('references', { create: true });
     const mediaDir = await referenceDir.getDirectoryHandle('media', { create: true });
+    const feedDir = await directory.getDirectoryHandle('feed', { create: true });
+    const feedMediaDir = (await feedDir.getDirectoryHandle('media', { create: true })) as Directory;
     const previous = SyncIndexSchema.safeParse(await readRecord(directory, 'index.json'));
     const previousIndex = previous.success ? previous.data : undefined;
     const index: SyncIndex = SyncIndexSchema.parse({
@@ -203,6 +469,35 @@ export async function syncLocalDirectory(expected?: Directory): Promise<{ change
       );
     }
 
+    // Export Taste Feed candidates & WebP previews for MCP `get_taste_feed`
+    const syncedFeedCandidates: SyncedFeedCandidate[] = [];
+    const activeFeedFiles = new Set<string>();
+    for (const cand of snapshot.feedCandidates) {
+      const safeId = cand.id.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 120);
+      let mediaPath: string | undefined;
+      if (safeId && cand.previewBlobKey) {
+        const blob = snapshot.media.get(cand.previewBlobKey);
+        if (blob) {
+          const fileName = `${safeId}.webp`;
+          changed += Number(await writeChanged(feedMediaDir, fileName, blob));
+          activeFeedFiles.add(fileName);
+          mediaPath = `feed/media/${fileName}`;
+        }
+      }
+      syncedFeedCandidates.push({ ...cand, mediaPath });
+    }
+    for await (const [fileName, handle] of feedMediaDir.entries()) {
+      if (handle.kind === 'file' && !activeFeedFiles.has(fileName)) {
+        changed += Number(await removeFile(feedMediaDir, fileName));
+      }
+    }
+    const feedFile = SyncedFeedFileSchema.parse({
+      version: 1,
+      updatedAt: snapshot.feedCandidates[0]?.createdAt ?? new Date().toISOString(),
+      candidates: syncedFeedCandidates,
+    });
+    changed += Number(await writeChanged(directory, 'feed.json', json(feedFile)));
+
     const currentCapsules = new Set(index.capsules.map(({ id }) => id));
     for (const { id } of previousIndex?.capsules ?? []) {
       if (!SyncRecordIdSchema.safeParse(id).success || currentCapsules.has(id)) continue;
@@ -222,7 +517,14 @@ export async function syncLocalDirectory(expected?: Directory): Promise<{ change
 
     if (changed || json(previousIndex) !== json(index)) index.updatedAt = new Date().toISOString();
     changed += Number(await writeChanged(directory, 'index.json', json(index)));
-    return { changed, capsules: index.capsules.length, references: snapshot.assets.length };
+    return {
+      changed,
+      capsules: index.capsules.length,
+      references: snapshot.assets.length,
+      feedCount: syncedFeedCandidates.length,
+      importedAssets,
+      importedFeedback,
+    };
   });
 }
 
@@ -235,8 +537,16 @@ async function removeMedia(directory: FileSystemDirectoryHandle, id: string, pat
 export async function reportSync(directory?: Directory): Promise<void> {
   let result: { message: string; error?: boolean };
   try {
-    const { changed, capsules, references } = await syncLocalDirectory(directory);
-    result = { message: `已同步 ${capsules} 个胶囊和 ${references} 条参考素材，更新 ${changed} 个文件` };
+    const { changed, capsules, references, feedCount, importedAssets, importedFeedback } =
+      await syncLocalDirectory(directory);
+    const inboxParts = [
+      importedAssets > 0 ? `吸收 ${importedAssets} 条新素材` : '',
+      importedFeedback > 0 ? `${importedFeedback} 条反馈` : '',
+    ].filter(Boolean);
+    const inboxText = inboxParts.length > 0 ? `；从收件箱${inboxParts.join('、')}` : '';
+    result = {
+      message: `已同步 ${capsules} 个胶囊、${references} 条参考和 ${feedCount} 条 Taste Feed（更新 ${changed} 个文件）${inboxText}`,
+    };
   } catch (error) {
     result = { message: error instanceof Error ? error.message : String(error), error: true };
   }

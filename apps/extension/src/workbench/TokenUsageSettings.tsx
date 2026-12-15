@@ -10,7 +10,7 @@ import {
 import { clearTokenUsage, db, getUsageTotals, ZERO_USAGE_TOTALS } from '../storage/db';
 import { Button, Modal, formatTokens } from './ui';
 
-type FilterKind = 'all' | 'analyze' | 'grouping' | 'distill' | 'compile' | 'point_chat';
+type FilterKind = 'all' | 'analyze' | 'grouping' | 'distill' | 'compile' | 'point_chat' | 'curate' | 'calibrate';
 
 const OPERATION_LABEL: Record<UsageOperation, string> = {
   analyze: '素材解析',
@@ -19,6 +19,8 @@ const OPERATION_LABEL: Record<UsageOperation, string> = {
   distill: '宪法提炼',
   compile: 'Prompt 编译',
   point_chat: '指向对话',
+  curate: 'Taste Feed',
+  calibrate: 'A/B 校准',
 };
 
 const FILTERS: Array<{ id: FilterKind; label: string; test: (op: UsageOperation) => boolean }> = [
@@ -28,6 +30,8 @@ const FILTERS: Array<{ id: FilterKind; label: string; test: (op: UsageOperation)
   { id: 'distill', label: '宪法提炼', test: (op) => op === 'distill' },
   { id: 'compile', label: 'Prompt 编译', test: (op) => op === 'compile' },
   { id: 'point_chat', label: '指向对话', test: (op) => op === 'point_chat' },
+  { id: 'curate', label: 'Taste Feed', test: (op) => op === 'curate' },
+  { id: 'calibrate', label: 'A/B 校准', test: (op) => op === 'calibrate' },
 ];
 
 const PAGE_SIZE = 20;

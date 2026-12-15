@@ -3,13 +3,14 @@ import { SocialPlatformSchema, type SocialPlatform } from '@taste-agent/core';
 export type RuntimeMessage =
   | { type: 'queue:kick' }
   | { type: 'analysis:kick' }
+  | { type: 'curator:sync_badge' }
   | { type: 'social:open'; platform: SocialPlatform; windowId?: number }
   | { type: 'video:capture_keyframes'; assetId: string; windowId?: number };
 
 export function isRuntimeMessage(value: unknown): value is RuntimeMessage {
   if (typeof value !== 'object' || value === null || !('type' in value)) return false;
   const type = (value as { type?: unknown }).type;
-  if (type === 'queue:kick' || type === 'analysis:kick') return true;
+  if (type === 'queue:kick' || type === 'analysis:kick' || type === 'curator:sync_badge') return true;
   if (type === 'social:open') {
     const platform = (value as { platform?: unknown }).platform;
     return SocialPlatformSchema.safeParse(platform).success;
@@ -27,6 +28,11 @@ export function kickBookmarkQueue(): Promise<unknown> {
 
 export function kickAnalysisQueue(): Promise<unknown> {
   const message: RuntimeMessage = { type: 'analysis:kick' };
+  return browser.runtime.sendMessage(message);
+}
+
+export function syncCuratorBadgeMessage(): Promise<unknown> {
+  const message: RuntimeMessage = { type: 'curator:sync_badge' };
   return browser.runtime.sendMessage(message);
 }
 

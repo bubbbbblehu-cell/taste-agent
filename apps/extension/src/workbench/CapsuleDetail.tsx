@@ -34,6 +34,7 @@ import {
 import { AssetDetail } from './AssetDetail';
 import { AddToCapsuleDialog } from './AddToCapsuleDialog';
 import { AnalyzeDialog } from './AnalyzeDialog';
+import { CalibrationModal } from './CalibrationModal';
 import { CapsuleStage } from './CapsuleStage';
 import { MediaSelect } from './CapsulesView';
 import { diffLines } from './diff';
@@ -613,6 +614,7 @@ export function CapsuleDetail({
   backLabel = '审美胶囊',
   onBack,
   onOpenSettings,
+  onScoutMore,
 }: {
   capsuleId: string;
   assets: AssetItem[];
@@ -620,6 +622,7 @@ export function CapsuleDetail({
   backLabel?: string;
   onBack: () => void;
   onOpenSettings: () => void;
+  onScoutMore?: (capsuleId: string) => void;
 }) {
   const capsule = useLiveQuery(() => db.capsules.get(capsuleId), [capsuleId]);
   const [stage, setStage] = useState(initialStage);
@@ -628,6 +631,7 @@ export function CapsuleDetail({
   const [openId, setOpenId] = useState<string | null>(null);
   const [analyzing, setAnalyzing] = useState<AssetItem | null>(null);
   const [adding, setAdding] = useState<AssetItem | null>(null);
+  const [calibrating, setCalibrating] = useState(false);
   if (!capsule) return null;
   const byId = new Map(assets.map((a) => [a.id, a]));
   const members = capsule.assetIds.map((id) => byId.get(id)).filter((a): a is AssetItem => !!a);
@@ -638,7 +642,24 @@ export function CapsuleDetail({
     <>
       <div className="mb-8 flex flex-wrap items-center justify-between gap-3">
         <button type="button" className="text-xs text-muted hover:text-ink" onClick={onBack}>← {backLabel}</button>
-        <div role="group" aria-label="胶囊视图" className="flex gap-0.5 rounded-[3px] border border-line bg-paper p-0.5">
+        <div className="flex items-center gap-2.5">
+          <Button
+            className="h-8 px-3 text-xs"
+            onClick={() => setCalibrating(true)}
+            title="用 6 组 A/B 二选一快速校准当前胶囊的正向原则与 Anti-Patterns 禁令"
+          >
+            校准品味
+          </Button>
+          {onScoutMore && (
+            <Button
+              className="h-8 px-3 text-xs"
+              onClick={() => onScoutMore(capsule.id)}
+              title="带着当前胶囊的品味与避雷规则去 Taste Feed 发现更多同类参考"
+            >
+              Discover More
+            </Button>
+          )}
+          <div role="group" aria-label="胶囊视图" className="flex gap-0.5 rounded-[3px] border border-line bg-paper p-0.5">
           <Button
             aria-pressed={stage}
             variant="ghost"
@@ -655,6 +676,7 @@ export function CapsuleDetail({
           >
             工作台
           </Button>
+          </div>
         </div>
       </div>
       {stage && (
@@ -738,6 +760,7 @@ export function CapsuleDetail({
           <p className="text-[13px] leading-6 text-muted">宪法和编译好的提示词会一起删除；素材本身保留在收件箱里。</p>
         </Modal>
       )}
+      {calibrating && <CalibrationModal initialCapsuleId={capsule.id} onClose={() => setCalibrating(false)} />}
     </>
   );
 }

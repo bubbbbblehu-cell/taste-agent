@@ -1,5 +1,6 @@
 import { ANALYSIS_ALARM, runAnalysisQueue } from '@/src/analysis/analysisQueue';
 import { QUEUE_ALARM, runBookmarkQueue } from '@/src/collectors/bookmarkQueue';
+import { CURATOR_ALARM, ensureCuratorAlarm, maybeRunAutoScout, syncCuratorBadge } from '@/src/curator/scheduler';
 import { registerContextMenus } from '@/src/collectors/contextMenuCapture';
 import { handlePointCommand, handlePointPicked } from '@/src/collectors/pointChatBackground';
 import type { PickedPayload } from '@/src/collectors/pointPicker';
@@ -93,6 +94,7 @@ export default defineBackground(() => {
     if (!isRuntimeMessage(message)) return undefined;
     if (message.type === 'queue:kick') void runBookmarkQueue();
     if (message.type === 'analysis:kick') void runAnalysisQueue();
+    if (message.type === 'curator:sync_badge') void syncCuratorBadge();
     if (message.type === 'social:open') {
       const allowed =
         sender.url === browser.runtime.getURL('/workbench.html') ||
@@ -108,13 +110,18 @@ export default defineBackground(() => {
   browser.runtime.onStartup.addListener(() => {
     void runBookmarkQueue();
     void runAnalysisQueue();
+    void ensureCuratorAlarm();
+    void syncCuratorBadge();
   });
 
   browser.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === QUEUE_ALARM) void runBookmarkQueue();
     if (alarm.name === ANALYSIS_ALARM) void runAnalysisQueue();
+    if (alarm.name === CURATOR_ALARM) void maybeRunAutoScout();
   });
 
   void runBookmarkQueue();
   void runAnalysisQueue();
+  void ensureCuratorAlarm();
+  void syncCuratorBadge();
 });

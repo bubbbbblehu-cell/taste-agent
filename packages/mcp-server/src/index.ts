@@ -5,6 +5,7 @@ import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
+  SyncedFeedFileSchema,
   SyncedReferenceSchema,
   SyncRecordIdSchema,
   PromptTargetSchema,
@@ -291,6 +292,84 @@ server.tool(
       return { content };
     } catch (error) {
       return errorResult(error instanceof UnsafePathError ? error.message : 'Reference unavailable. Sync the workbench and try again.');
+    }
+  }
+);
+
+server.tool(
+  'get_taste_feed',
+  'Read the latest synced Taste Feed discoveries (high-taste references matched to your Taste Capsules) along with inline WebP preview images.',
+  {
+    status: z.enum(['pending', 'all']).default('pending').describe('Filter candidates by status (default: pending unread picks).'),
+    limit: z.number().int().min(1).max(20).default(8).describe('Maximum number of Taste Feed candidates to return.'),
+    include_images: z.boolean().default(true).describe('Include inline WebP preview thumbnails for visual inspection.'),
+  },
+  async ({ status, limit, include_images }) => {
+    const feedPath = path.join(BASE_DIR, 'feed.json');
+    try {
+      const feed = await readJsonFile(feedPath, SyncedFeedFileSchema);
+      const filtered = feed.candidates
+        .filter((c) => (status === 'all' ? true : c.status === 'pending'))
+        .slice(0, limit);
+
+      const items = await Promise.all(
+        filtered.map(async (c) => ({
+          id: c.id,
+          mode: c.mode,
+          status: c.status,
+          title: c.title,
+          url: c.url,
+          canonicalUrl: c.canonicalUrl,
+          sourceName: c.sourceName,
+          matchScore: c.matchScore,
+          reason: c.reason,
+          matchedPrinciples: c.matchedPrinciples,
+          surfaceArchetype: c.surfaceArchetype,
+          targetCapsuleId: c.targetCapsuleId,
+          mediaPath: c.mediaPath ? (await localMediaPaths([c.mediaPath]))[0] : undefined,
+        }))
+      );
+
+      const content: ContentBlock[] = [
+        {
+          type: 'text',
+          text: JSON.stringify(
+            {
+              updatedAt: feed.updatedAt,
+              count: items.length,
+              inboxHint: path.join(BASE_DIR, 'inbox'),
+              candidates: items,
+            },
+            null,
+            2
+          ),
+        },
+      ];
+
+      if (include_images) {
+        for (const [idx, c] of filtered.entries()) {
+          if (!c.mediaPath) continue;
+          const img = await readInlineImage(c.mediaPath);
+          if (!img) continue;
+          content.push({
+            type: 'text',
+            text: `[Taste Feed #${idx + 1}: ${c.title} (${c.matchScore}/10) — ${c.url}]`,
+          });
+          content.push(img);
+        }
+      }
+
+      return { content };
+    } catch (error) {
+      if (error instanceof UnsafePathError) return errorResult(error.message);
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `No synced Taste Feed found in ${BASE_DIR}. Open Taste Agent workbench, run Discover in Taste Feed, and click "Sync to Local MCP".`,
+          },
+        ],
+      };
     }
   }
 );

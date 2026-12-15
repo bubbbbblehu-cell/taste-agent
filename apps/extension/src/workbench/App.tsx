@@ -5,6 +5,7 @@ import { kickBookmarkQueue } from '../messages';
 import { backfillBookmarkPaths } from '../collectors/bookmarkTree';
 import { CapsuleDetail } from './CapsuleDetail';
 import { CapsulesView } from './CapsulesView';
+import { CuratorView } from './CuratorView';
 import { ExhibitionView } from './ExhibitionView';
 import { useInboxSuggestionRunner } from './InboxSuggestions';
 import { InboxView } from './InboxView';
@@ -12,7 +13,7 @@ import { useAutoLocalSync } from './LocalSyncSettings';
 import { SettingsView } from './SettingsView';
 import { ALL_SOURCES, type SourceFilter } from './SourceTree';
 
-type View = 'inbox' | 'capsules' | 'exhibition' | 'settings';
+type View = 'inbox' | 'capsules' | 'exhibition' | 'curator' | 'settings';
 
 function StudioNavItem({
   label,
@@ -52,8 +53,15 @@ export function App() {
   const [capsuleId, setCapsuleId] = useState<string | null>(null);
   const [capsuleInitialStage, setCapsuleInitialStage] = useState(true);
   const [capsuleBack, setCapsuleBack] = useState<'capsules' | 'exhibition'>('capsules');
+  const [scoutCapsuleId, setScoutCapsuleId] = useState<string | undefined>(undefined);
+  const [scoutTriggerKey, setScoutTriggerKey] = useState(0);
   const assets = useLiveQuery(() => db.assets.orderBy('capturedAt').reverse().toArray(), [], []);
   const capsuleCount = useLiveQuery(() => db.capsules.count(), [], 0);
+  const curatorPendingCount = useLiveQuery(
+    () => db.curatorCandidates.where('status').equals('pending').count(),
+    [],
+    0
+  );
   const visibleAssetCount = assets.filter((a) => a.status !== 'noise').length;
 
   useEffect(() => {
@@ -111,6 +119,12 @@ export function App() {
               active={view === 'exhibition'}
               onClick={() => setView('exhibition')}
             />
+            <StudioNavItem
+              label="Taste Feed"
+              active={view === 'curator'}
+              badge={curatorPendingCount}
+              onClick={() => setView('curator')}
+            />
           </nav>
 
           <div className="flex items-center gap-5">
@@ -143,6 +157,11 @@ export function App() {
                   setCapsuleBack('capsules');
                 }}
                 onOpenSettings={() => setView('settings')}
+                onScoutMore={(id) => {
+                  setScoutCapsuleId(id);
+                  setScoutTriggerKey((k) => k + 1);
+                  setView('curator');
+                }}
               />
             ) : (
               <CapsulesView
@@ -162,6 +181,13 @@ export function App() {
                 onOpenCapsule={(id) => openCapsule(id, { from: 'exhibition', stage: false })}
               />
             </div>
+          )}
+          {view === 'curator' && (
+            <CuratorView
+              initialCapsuleId={scoutCapsuleId}
+              autoTriggerKey={scoutTriggerKey}
+              onOpenSettings={() => setView('settings')}
+            />
           )}
           {view === 'settings' && <SettingsView />}
         </div>
