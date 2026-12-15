@@ -14,6 +14,8 @@ export interface ModelRequest {
   images?: ImagePart[];
   /** Ask the provider for a JSON-only response where it supports one. */
   json?: boolean;
+  /** Enable native Google Search grounding when using a Gemini provider. */
+  googleSearch?: boolean;
   maxOutputTokens?: number;
   temperature?: number;
   timeoutMs?: number;
@@ -27,9 +29,15 @@ export interface TokenUsage {
   outputTokens: number;
 }
 
+export interface GroundingLink {
+  url: string;
+  title?: string;
+}
+
 export interface ModelResponse {
   text: string;
   usage: TokenUsage;
+  groundingLinks?: GroundingLink[];
 }
 
 export type ModelErrorKind = 'auth' | 'rate_limit' | 'server' | 'bad_request' | 'network' | 'timeout' | 'invalid_output';
@@ -79,10 +87,11 @@ function buildRequest(config: ProviderConfig, req: ModelRequest): { url: string;
                 parts: [...images.map((i) => ({ inlineData: { mimeType: i.mimeType, data: i.base64 } })), { text: req.text }],
               },
             ],
+            ...(req.googleSearch ? { tools: [{ google_search: {} }] } : {}),
             generationConfig: {
               maxOutputTokens: maxTokens,
               ...(req.temperature !== undefined ? { temperature: req.temperature } : {}),
-              ...(req.json ? { responseMimeType: 'application/json' } : {}),
+              ...(req.json && !req.googleSearch ? { responseMimeType: 'application/json' } : {}),
             },
           }),
         },
@@ -168,7 +177,13 @@ function buildRequest(config: ProviderConfig, req: ModelRequest): { url: string;
 }
 
 interface GeminiBody {
-  candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] }; finishReason?: string }[];
+  candidates?: {
+    content?: { parts?: { text?: string; thought?: boolean }[] };
+    finishReason?: string;
+    groundingMetadata?: {
+      groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>;
+    };
+  }[];
   usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number };
   promptFeedback?: { blockReason?: string };
 }
@@ -188,13 +203,22 @@ function parseResponse(config: ProviderConfig, body: unknown): ModelResponse {
       if (b.promptFeedback?.blockReason) {
         throw new ModelCallError(`模型拒绝处理：${b.promptFeedback.blockReason}`, 'bad_request');
       }
-      const parts = b.candidates?.[0]?.content?.parts ?? [];
+      const first = b.candidates?.[0];
+      const parts = first?.content?.parts ?? [];
+      const groundingLinks: GroundingLink[] = [];
+      for (const chunk of first?.groundingMetadata?.groundingChunks ?? []) {
+        const uri = chunk.web?.uri?.trim();
+        if (uri && /^https?:\/\//i.test(uri)) {
+          groundingLinks.push({ url: uri, title: chunk.web?.title?.trim() || undefined });
+        }
+      }
       return {
         text: parts.filter((p) => !p.thought).map((p) => p.text ?? '').join(''),
         usage: {
           inputTokens: b.usageMetadata?.promptTokenCount ?? 0,
           outputTokens: (b.usageMetadata?.candidatesTokenCount ?? 0) + (b.usageMetadata?.thoughtsTokenCount ?? 0),
         },
+        ...(groundingLinks.length > 0 ? { groundingLinks } : {}),
       };
     }
     case 'anthropic': {

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { generateJson, type ImagePart, type TokenUsage } from './llm.js';
+import { callModelWithRetry, extractJson, generateJson, ZERO_USAGE, type ImagePart, type TokenUsage } from './llm.js';
 import type { ProviderConfig } from './providers.js';
 import {
   SurfaceArchetypeSchema,
@@ -28,9 +28,9 @@ export interface PrefilteredCandidate extends RawFeedEntry {
 }
 
 /**
- * Curated, zero-auth, high-purity public design sources (websites, graphic design,
- * visual editorial, and independent showcase galleries). All fetched locally inside
- * the Chrome extension with zero server-side scraping or social credentials.
+ * Curated, zero-auth, pure digital design sources (independent websites, creative coding,
+ * interactive showcases, UI & visual motion). Physical furniture, hardware, and architecture
+ * magazines are explicitly excluded so Taste Feed stays focused on digital & visual craft.
  */
 export const DEFAULT_CURATOR_SOURCES: CuratorSource[] = [
   {
@@ -48,28 +48,18 @@ export const DEFAULT_CURATOR_SOURCES: CuratorSource[] = [
     name: 'Mindsparkle Mag',
     url: 'https://mindsparklemag.com/feed/',
     kind: 'rss',
-    description: '独立网站 Site of the Day、品牌与平面视觉精选（RSS）',
+    description: '独立网站 Site of the Day、数字品牌与视觉精选（RSS）',
     tags: ['website', 'showcase', 'brand', 'typography'],
     enabled: true,
     builtin: true,
   },
   {
-    id: 'src_minimalissimo',
-    name: 'Minimalissimo',
-    url: 'https://minimalissimo.com/feed',
+    id: 'src_codrops',
+    name: 'Codrops',
+    url: 'https://tympanus.net/codrops/feed/',
     kind: 'rss',
-    description: '极简数字设计、空间建筑与器物美学精选（RSS）',
-    tags: ['minimal', 'editorial', 'architecture', 'digital'],
-    enabled: true,
-    builtin: true,
-  },
-  {
-    id: 'src_bpando',
-    name: 'BP&O',
-    url: 'https://bpando.org/feed/',
-    kind: 'rss',
-    description: '顶级品牌识别、版式网格与平面印刷设计专刊（RSS）',
-    tags: ['editorial', 'graphic', 'typography', 'identity'],
+    description: '创意编程、WebGL/Shader、暗黑实验交互与前沿动效（RSS）',
+    tags: ['website', 'creative-coding', 'motion', 'webgl', 'interactive'],
     enabled: true,
     builtin: true,
   },
@@ -78,29 +68,9 @@ export const DEFAULT_CURATOR_SOURCES: CuratorSource[] = [
     name: 'Abduzeedo',
     url: 'https://abduzeedo.com/rss.xml',
     kind: 'rss',
-    description: '界面设计、3D 视觉与实验排版精选（RSS）',
-    tags: ['ui', '3d', 'typography', 'visual'],
+    description: '数字界面、3D 视觉、插画与实验排版精选（RSS）',
+    tags: ['ui', '3d', 'typography', 'illustration', 'visual'],
     enabled: true,
-    builtin: true,
-  },
-  {
-    id: 'src_colossal',
-    name: 'Colossal',
-    url: 'https://www.thisiscolossal.com/feed/',
-    kind: 'rss',
-    description: '视觉艺术、装置、材质与摄影灵感（RSS）',
-    tags: ['art', 'visual', 'material', 'installation'],
-    enabled: false,
-    builtin: true,
-  },
-  {
-    id: 'src_designboom',
-    name: 'Designboom',
-    url: 'https://www.designboom.com/feed/',
-    kind: 'rss',
-    description: '空间、产品与前沿跨媒介视觉设计（RSS）',
-    tags: ['design', 'architecture', 'product', 'visual'],
-    enabled: false,
     builtin: true,
   },
 ];
@@ -169,6 +139,7 @@ function tokenize(text: string): string[] {
 export function coarsePrefilterCandidates(input: {
   entries: readonly RawFeedEntry[];
   existingUrls: ReadonlySet<string>;
+  seenUrls?: ReadonlySet<string>;
   feedback: readonly CuratorFeedback[];
   capsule?: TasteCapsule;
   capsules?: readonly TasteCapsule[];
@@ -222,11 +193,15 @@ export function coarsePrefilterCandidates(input: {
     const canonicalUrl = canonicalizeUrl(entry.url);
     if (!canonicalUrl) continue;
     if (seenCanonical.has(canonicalUrl)) continue;
-    if (input.existingUrls.has(canonicalUrl) || dismissedUrls.has(canonicalUrl)) continue;
+    if (input.existingUrls.has(canonicalUrl) || dismissedUrls.has(canonicalUrl) || input.seenUrls?.has(canonicalUrl)) {
+      continue;
+    }
     seenCanonical.add(canonicalUrl);
 
     let score = 0;
-    // Strongly prefer items that already have a real preview image URL for Stage 2 vision check
+    // Live web search hits get a strong freshness boost so they blend well with RSS feeds
+    if (entry.sourceId === 'web_search') score += 2.5;
+    // Prefer items that already have a real preview image URL for Stage 2 vision check
     if (entry.imageUrl) score += 3;
 
     const haystack = tokenize(`${entry.title} ${entry.summary ?? ''} ${(entry.tags ?? []).join(' ')} ${entry.sourceName}`);
@@ -329,11 +304,12 @@ const CURATOR_SYSTEM = `你是 Taste Agent 的「主动审美策展人（Curator
 
 严格规则：
 1. 你会收到若干编号为 C1, C2, ... 的候选作品信息，以及按编号顺序附带的缩略图（标注「有图」的候选对应附带的图片顺序）。
-2. 请严格对照用户的【审美定位】【正向原则】【Anti-Patterns 禁令】【历史避雷反馈】以及【当前定向场景（如有）】进行打分（1–10 分）。
-3. 严禁把触犯 Anti-Patterns 或明显像通用廉价模板的候选排入高分；宁缺毋滥。
-4. 只返回最值得推荐的 Top 候选（最多 maxPick 条，按 matchScore 从高到低排序）。
-5. 每条 reason 必须用简洁、具体的简体中文说明「为什么推给你」（例如点出留白比例、色系克制、排版张力或与某条原则/场景的具体呼应），禁止空洞形容词（如“很有高级感”“很好看”）。
-6. 仅输出合法 JSON：
+2. 请严格对照用户的【审美定位】【正向原则】【Anti-Patterns 禁令】【历史避雷反馈】以及【当前指定需求（如有）】进行打分（1–10 分）。
+3. **领域纯度红线**：除非用户明确要求工业/家具/建筑设计，否则必须淘汰纯实物家具（凳子、台灯、钳子）、室内装修照片、新闻文章或通用 SaaS 模板，只保留真正的**数字网站、交互作品、UI 界面、动态图形、创意编程或平面/插画视觉作品**。
+4. 严禁把触犯 Anti-Patterns 或明显像通用廉价模板的候选排入高分；宁缺毋滥。
+5. 只返回最值得推荐的 Top 候选（最多 maxPick 条，按 matchScore 从高到低排序）。
+6. 每条 reason 必须用简洁、具体的简体中文说明「为什么推给你」（例如点出留白比例、色系克制、排版张力或与某条原则/场景的具体呼应），禁止空洞形容词（如“很有高级感”“很好看”）。
+7. 仅输出合法 JSON：
 {
   "picks": [
     {
@@ -508,4 +484,139 @@ export async function rerankCandidatesVisually(input: {
 
   picks.sort((a, b) => b.matchScore - a.matchScore);
   return { picks, usage: res.usage };
+}
+
+const WebSearchItemSchema = z.object({
+  title: z.string().min(2).max(160),
+  url: z.string().url(),
+  summary: z.string().max(220).optional(),
+  tags: z.array(z.string()).max(6).optional(),
+});
+
+const WebSearchResponseSchema = z.object({
+  sites: z.array(WebSearchItemSchema).max(12),
+});
+
+const WEB_SEARCH_SYSTEM = `You are a digital design scout using live Google Search to discover real, currently accessible websites, interactive portfolios, creative coding projects, motion showcases, or illustrated digital works matching the user's Taste Capsules or design brief.
+
+Strict rules:
+1. Use Google Search to verify every URL exists. NEVER invent or hallucinate URLs.
+2. Return ONLY real digital design / web UI / portfolio / interactive / creative coding / illustration / motion websites. NEVER return physical furniture, hardware products, architecture interior articles, Pinterest boards, generic SEO listicles ("Top 50 websites"), or login-walled social feeds.
+3. Prefer direct studio / portfolio / project showcase URLs over aggregator blog posts whenever possible.
+4. Return ONLY a JSON object (no prose outside JSON):
+{
+  "sites": [
+    {
+      "title": "Site or project name",
+      "url": "https://example.com",
+      "summary": "1 concise sentence describing its concrete visual/interactive craft",
+      "tags": ["minimal", "portfolio"]
+    }
+  ]
+}`;
+
+export interface WebSearchRecallResult {
+  entries: RawFeedEntry[];
+  usage: TokenUsage;
+  supported: boolean;
+  error?: string;
+}
+
+/**
+ * Live Web Search Recall via Gemini native `google_search` grounding tool.
+ * Gracefully degrades (never throws fatal errors) when the configured provider/relay
+ * is not Gemini or rejects tool grounding.
+ */
+export async function searchWebCandidatesWithGemini(input: {
+  config: ProviderConfig;
+  capsules?: readonly TasteCapsule[];
+  allCapsules?: readonly TasteCapsule[];
+  sceneQuery?: string;
+  recentDislikes?: readonly CuratorFeedback[];
+  limit?: number;
+  signal?: AbortSignal;
+}): Promise<WebSearchRecallResult> {
+  if (input.config.provider !== 'gemini') {
+    return {
+      entries: [],
+      usage: ZERO_USAGE,
+      supported: false,
+      error: '当前解析模型非 Gemini 原生接口，跳过 Google Search 联网召回',
+    };
+  }
+
+  const limit = Math.max(4, Math.min(12, input.limit ?? 8));
+  const prompt = [
+    formatProfileBlock({
+      capsules: input.capsules,
+      allCapsules: input.allCapsules,
+      sceneQuery: input.sceneQuery,
+      recentDislikes: input.recentDislikes ?? [],
+    }),
+    `请用 Google Search 在全网搜寻 ${limit} 个真实存在、高工艺、可直接打开访问的数字设计/网站/交互/动态视觉作品网址。严格避开实物家具、硬件商品、装修文章和通用模板站。`,
+  ].join('\n');
+
+  try {
+    const res = await callModelWithRetry(
+      input.config,
+      {
+        system: WEB_SEARCH_SYSTEM,
+        text: prompt,
+        googleSearch: true,
+        temperature: 0.35,
+        maxOutputTokens: 1600,
+        signal: input.signal,
+      },
+      1
+    );
+
+    const entries: RawFeedEntry[] = [];
+    const seen = new Set<string>();
+
+    const pushCandidate = (url: string, title: string, summary?: string, tags?: string[]) => {
+      if (!/^https?:\/\//i.test(url)) return;
+      // Skip opaque Google redirect URLs when cleaner direct URLs exist
+      if (/vertexaisearch\.cloud\.google\.com|google\.com\/search/i.test(url)) return;
+      const canon = canonicalizeUrl(url);
+      if (!canon || seen.has(canon)) return;
+      seen.add(canon);
+      entries.push({
+        sourceId: 'web_search',
+        sourceName: '全网联网搜',
+        url,
+        title: title.trim() || new URL(url).hostname.replace(/^www\./i, ''),
+        summary: summary?.trim() || undefined,
+        tags: [...new Set(['web-search', ...(tags ?? [])])].slice(0, 6),
+      });
+    };
+
+    try {
+      const parsed = WebSearchResponseSchema.safeParse(extractJson(res.text));
+      if (parsed.success) {
+        for (const s of parsed.data.sites) {
+          pushCandidate(s.url, s.title, s.summary, s.tags);
+        }
+      }
+    } catch {
+      // Fall back to grounding links + raw URLs in response
+    }
+
+    for (const link of res.groundingLinks ?? []) {
+      pushCandidate(link.url, link.title || '');
+      if (entries.length >= limit) break;
+    }
+
+    return {
+      entries: entries.slice(0, limit),
+      usage: res.usage,
+      supported: true,
+    };
+  } catch (err) {
+    return {
+      entries: [],
+      usage: ZERO_USAGE,
+      supported: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
 }

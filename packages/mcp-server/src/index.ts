@@ -15,6 +15,7 @@ import {
   selectAnchorReferences,
 } from '@taste-agent/core';
 import { z } from 'zod';
+import { runDeterministicCritique } from './audit.js';
 
 const BASE_DIR = path.resolve(process.env.TASTE_AGENT_DIR || path.join(os.homedir(), '.taste-agent'));
 const MAX_INLINE_IMAGE_BYTES = 2 * 1024 * 1024;
@@ -370,6 +371,110 @@ server.tool(
           },
         ],
       };
+    }
+  }
+);
+
+server.tool(
+  'critique_output',
+  'Render a local webpage (http://localhost:* or local .html file) in real headless Chrome (1440x900), run deterministic DOM & pixel aesthetic checks against a Taste Capsule, and return exact CSS selector violations plus side-by-side rendered & reference screenshots for iterative revision (max 3 attempts).',
+  {
+    capsule_id: z.string().describe('Target Taste Capsule ID from list_taste_capsules'),
+    target_url: z
+      .string()
+      .describe('Local preview URL (http://localhost:* / http://127.0.0.1:*) or absolute path to a local .html file'),
+    surface_type: z
+      .enum(['showcase', 'editorial', 'product_app', 'marketing'])
+      .default('showcase')
+      .describe('Surface archetype of the page being audited so H1 scale & whitespace thresholds adapt properly'),
+    attempt: z
+      .number()
+      .int()
+      .min(1)
+      .max(3)
+      .default(1)
+      .describe('Current revision attempt (1..3); stops auto-revision loop after attempt 3'),
+    include_images: z
+      .boolean()
+      .default(true)
+      .describe('Include rendered 1440x900 PNG screenshot and top 2 capsule anchor screenshots side-by-side'),
+  },
+  async ({ capsule_id, target_url, surface_type, attempt, include_images }) => {
+    let capsulePath: string;
+    try {
+      capsulePath = resolveRecordPath('capsules', capsule_id);
+    } catch (err) {
+      if (err instanceof UnsafePathError) return errorResult(err.message);
+      throw err;
+    }
+
+    try {
+      const capsule = await readJsonFile(capsulePath, TasteCapsuleSchema);
+      const result = await runDeterministicCritique({
+        capsule,
+        targetUrl: target_url,
+        surfaceType: surface_type,
+        attempt,
+        maxAttempts: 3,
+      });
+
+      const lockedAntiPatterns = capsule.constitution.antiPatterns
+        .filter((a) => a.pinned)
+        .map((a) => a.text);
+
+      const report = {
+        capsuleName: capsule.name,
+        passed: result.passed,
+        score: result.score,
+        maxScore: result.maxScore,
+        attempt: result.attempt,
+        maxAttempts: result.maxAttempts,
+        nextAction: result.nextAction,
+        instruction:
+          result.nextAction === 'PASS'
+            ? 'Audit PASSED. Also visually verify the rendered screenshot below against the capsule reference anchors, then deliver to the user with the concise score summary.'
+            : result.nextAction === 'REVISE_AND_RECHECK'
+              ? `Audit FAILED on attempt ${result.attempt}/${result.maxAttempts}. Fix every critical violation and visual discrepancy listed in violations[], then call critique_output again with attempt=${result.attempt + 1}.`
+              : 'Reached max 3 auto-revision attempts with remaining violations. Stop revising, show the user the remaining violations and rendered screenshot, and ask for direction.',
+        surfaceType: result.surfaceType,
+        metrics: result.metrics,
+        violations: result.violations,
+        lockedAntiPatterns,
+      };
+
+      const content: ContentBlock[] = [{ type: 'text', text: JSON.stringify(report, null, 2) }];
+
+      if (include_images) {
+        content.push({
+          type: 'text',
+          text: `[Rendered Output (1440x900) — Attempt ${result.attempt}/${result.maxAttempts}, Score ${result.score}/100]`,
+        });
+        content.push({ type: 'image', data: result.viewportPngBase64, mimeType: 'image/png' });
+
+        // Attach up to 2 visual anchors from the capsule for side-by-side visual drift check
+        const allRefs = await listReferenceFiles();
+        const members = allRefs.filter(
+          (r) => capsule.assetIds.includes(r.id) || r.capsuleIds.includes(capsule.id)
+        );
+        const anchors = selectAnchorReferences(members, 2);
+        for (const [idx, ref] of anchors.entries()) {
+          const rel = ref.mediaPaths[0];
+          if (!rel) continue;
+          const img = await readInlineImage(rel);
+          if (!img) continue;
+          content.push({
+            type: 'text',
+            text: `[Capsule Reference Anchor #${idx + 1}: ${ref.title}]`,
+          });
+          content.push(img);
+        }
+      }
+
+      return { content };
+    } catch (error) {
+      return errorResult(
+        error instanceof Error ? error.message : 'critique_output failed. Ensure Chrome is installed and target_url is local.'
+      );
     }
   }
 );

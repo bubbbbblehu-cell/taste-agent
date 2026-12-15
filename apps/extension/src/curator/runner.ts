@@ -1,12 +1,14 @@
 import {
+  addUsage,
   canonicalizeUrl,
   coarsePrefilterCandidates,
   rerankCandidatesVisually,
+  searchWebCandidatesWithGemini,
   selectOldGemsForResurface,
+  ZERO_USAGE,
   type AssetItem,
   type CuratorCandidate,
   type CuratorFeedback,
-  type CuratorSource,
   type RawFeedEntry,
   type TokenUsage,
   type VisualRerankItem,
@@ -17,11 +19,13 @@ import {
   ensureDefaultCuratorSources,
   getCuratorSchedule,
   getModelSettings,
+  getSeenCuratorUrls,
+  markCuratorUrlsSeen,
   recordTokenUsage,
   saveCuratorSchedule,
   type QueueItem,
 } from '../storage/db';
-import { fetchAndCompressPreview, fetchCuratorSource, type CompressedPreview } from './feeds';
+import { fetchAndCompressPreview, fetchCuratorSource, fetchOgImageFromPage, type CompressedPreview } from './feeds';
 
 export interface CuratorProgress {
   stage: 'fetching' | 'prefiltering' | 'imaging' | 'reranking' | 'saving' | 'done';
@@ -32,10 +36,13 @@ export interface CuratorRunOutput {
   runId: string;
   fetchedSources: number;
   failedSources: number;
+  webSearchCount: number;
+  webSearchNote?: string;
   rawCount: number;
   prefilteredCount: number;
   pickedCount: number;
   resurfacedCount: number;
+  emptyNotice?: string;
   usage: TokenUsage;
 }
 
@@ -67,6 +74,7 @@ export async function runCuratorDiscovery(input: {
   capsuleIds?: string[];
   sceneQuery?: string;
   includeResurface?: boolean;
+  enableWebSearch?: boolean;
   maxPick?: number;
   onProgress?: (p: CuratorProgress) => void;
   signal?: AbortSignal;
@@ -78,14 +86,16 @@ export async function runCuratorDiscovery(input: {
 
   const allSources = await ensureDefaultCuratorSources();
   const enabledSources = allSources.filter((s) => s.enabled);
-  if (enabledSources.length === 0) {
-    throw new Error('请至少启用一个公开设计信源。');
+  const enableWebSearch = input.enableWebSearch ?? true;
+  if (enabledSources.length === 0 && !enableWebSearch) {
+    throw new Error('请至少启用一个公开设计信源或开启「联网搜索全网」。');
   }
 
-  const [assets, capsules, feedback] = await Promise.all([
+  const [assets, capsules, feedback, seenUrls] = await Promise.all([
     db.assets.toArray(),
     db.capsules.toArray(),
     db.curatorFeedback.orderBy('createdAt').reverse().toArray(),
+    getSeenCuratorUrls(),
   ]);
 
   const requestedIds = input.capsuleIds?.length
@@ -103,22 +113,48 @@ export async function runCuratorDiscovery(input: {
   const runId = `curate_${Date.now()}`;
   const now = new Date().toISOString();
 
-  // Stage 1: Fetch public sources concurrently
+  // Stage 1: Fetch public RSS sources + optional Gemini live Google Search concurrently
   input.onProgress?.({
     stage: 'fetching',
-    message: `正在从 ${enabledSources.length} 个精选公开信源拉取最新设计作品...`,
+    message: enableWebSearch
+      ? `正在联网搜索全网并拉取 ${enabledSources.length} 个数字设计公开源...`
+      : `正在从 ${enabledSources.length} 个数字设计公开源拉取最新作品...`,
   });
 
   const rawEntries: RawFeedEntry[] = [];
   let fetchedSources = 0;
   let failedSources = 0;
+  let webSearchCount = 0;
+  let webSearchNote: string | undefined;
+  let totalUsage: TokenUsage = ZERO_USAGE;
 
-  const sourceResults = await Promise.allSettled(
-    enabledSources.map(async (source) => {
-      const entries = await fetchCuratorSource(source, input.signal);
-      return { source, entries };
-    })
-  );
+  const [sourceResults, webResult] = await Promise.all([
+    Promise.allSettled(
+      enabledSources.map(async (source) => {
+        const entries = await fetchCuratorSource(source, input.signal);
+        return { source, entries };
+      })
+    ),
+    enableWebSearch
+      ? searchWebCandidatesWithGemini({
+          config: settings.parse,
+          capsules: selectedCapsules,
+          allCapsules: capsules,
+          sceneQuery: trimmedQuery,
+          recentDislikes: feedback,
+          limit: 10,
+          signal: input.signal,
+        })
+      : Promise.resolve({ entries: [], usage: ZERO_USAGE, supported: false, error: undefined as string | undefined }),
+  ]);
+
+  if (webResult.entries.length > 0) {
+    webSearchCount = webResult.entries.length;
+    rawEntries.push(...webResult.entries);
+    totalUsage = addUsage(totalUsage, webResult.usage);
+  } else if (enableWebSearch && webResult.error) {
+    webSearchNote = webResult.error;
+  }
 
   for (let i = 0; i < sourceResults.length; i++) {
     const source = enabledSources[i];
@@ -134,16 +170,17 @@ export async function runCuratorDiscovery(input: {
     }
   }
 
-  // Stage 1b: Zero-token coarse prefilter & dedupe
+  // Stage 1b: Zero-token coarse prefilter & 14-day seen-URL dedupe
   input.onProgress?.({
     stage: 'prefiltering',
-    message: `已拉取 ${rawEntries.length} 条公开作品，正在去重与初筛（0 视觉 Token）...`,
+    message: `已拉取 ${rawEntries.length} 条候选，正在 14 天防重与初筛（0 视觉 Token）...`,
   });
 
   const existingUrls = new Set(assets.map((a) => a.canonicalUrl));
   const prefiltered = coarsePrefilterCandidates({
     entries: rawEntries,
     existingUrls,
+    seenUrls,
     feedback,
     capsules: selectedCapsules,
     sceneQuery: trimmedQuery,
@@ -151,19 +188,51 @@ export async function runCuratorDiscovery(input: {
     maxPerSource: 4,
   });
 
-  // Stage 2a: Compress preview thumbnails locally (<= 512px WebP)
+  // Zero-waste guardrail: if no fresh unseen candidates remain, skip vision LLM call!
+  if (prefiltered.length === 0) {
+    if (totalUsage.inputTokens + totalUsage.outputTokens > 0) {
+      await recordTokenUsage({
+        operation: 'curate',
+        label: 'Taste Feed 联网召回（无未曝光新候选）',
+        config: settings.parse,
+        usage: totalUsage,
+        capsuleId: primaryCapsule?.id,
+      });
+    }
+    input.onProgress?.({ stage: 'done', message: '暂无未曝光新内容' });
+    return {
+      runId,
+      fetchedSources,
+      failedSources,
+      webSearchCount,
+      webSearchNote,
+      rawCount: rawEntries.length,
+      prefilteredCount: 0,
+      pickedCount: 0,
+      resurfacedCount: 0,
+      emptyNotice: '近 14 天内这批信源暂无未曝光的新作品，已跳过看图精排（0 视觉 Token 消耗）。你可以输入具体需求、开启联网搜索或添加新信源。',
+      usage: totalUsage,
+    };
+  }
+
+  // Stage 2a: Resolve missing og:image (for web search hits / Codrops) and compress to <= 512px WebP
   input.onProgress?.({
     stage: 'imaging',
-    message: `正在本地压缩 ${prefiltered.length} 张候选预览图（≤512px WebP）...`,
+    message: `正在抓取并压缩 ${prefiltered.length} 张候选封面图（≤512px WebP）...`,
   });
 
   const previews = await mapConcurrent(prefiltered, 4, async (cand) => {
-    if (!cand.imageUrl) return null;
-    return fetchAndCompressPreview(cand.imageUrl, input.signal);
+    let imgUrl = cand.imageUrl;
+    if (!imgUrl) {
+      imgUrl = await fetchOgImageFromPage(cand.url, input.signal);
+      if (imgUrl) cand.imageUrl = imgUrl;
+    }
+    if (!imgUrl) return null;
+    return fetchAndCompressPreview(imgUrl, input.signal);
   });
 
   // Stage 2b: Single batched Flash VLM visual rerank
-  let usage: TokenUsage = { inputTokens: 0, outputTokens: 0 };
+  let usage: TokenUsage = totalUsage;
   const newCandidates: CuratorCandidate[] = [];
   const blobsToSave: Array<{ key: string; preview: CompressedPreview }> = [];
 
@@ -188,7 +257,7 @@ export async function runCuratorDiscovery(input: {
       maxPick: input.maxPick ?? 7,
       signal: input.signal,
     });
-    usage = reranked.usage;
+    usage = addUsage(totalUsage, reranked.usage);
 
     await recordTokenUsage({
       operation: 'curate',
@@ -299,6 +368,11 @@ export async function runCuratorDiscovery(input: {
     }
   });
 
+  // Mark all surfaced external URLs as seen for 14 days so repeated clicks never waste tokens
+  await markCuratorUrlsSeen(
+    newCandidates.filter((c) => c.mode !== 'resurface').map((c) => c.canonicalUrl)
+  ).catch(() => undefined);
+
   // Reset auto-scout cooldown when a general Taste Feed run succeeds
   if (!trimmedQuery) {
     const sched = await getCuratorSchedule();
@@ -312,6 +386,8 @@ export async function runCuratorDiscovery(input: {
     runId,
     fetchedSources,
     failedSources,
+    webSearchCount,
+    webSearchNote,
     rawCount: rawEntries.length,
     prefilteredCount: prefiltered.length,
     pickedCount: newCandidates.length - resurfacedCount,

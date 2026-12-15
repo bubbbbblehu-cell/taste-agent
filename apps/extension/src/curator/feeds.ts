@@ -319,6 +319,47 @@ async function blobToBase64(blob: Blob): Promise<string> {
 }
 
 /**
+ * Fetches a target webpage's HTML head and extracts its `og:image` / `twitter:image`
+ * so live web-search hits and text-only RSS feeds (like Codrops) still get real
+ * visual previews for Stage 2 multimodal reranking. 100% MV3 Service-Worker safe.
+ */
+export async function fetchOgImageFromPage(pageUrl: string, signal?: AbortSignal): Promise<string | undefined> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new DOMException('timeout', 'TimeoutError')), 7_000);
+  const onAbort = () => controller.abort(signal?.reason);
+  signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    const res = await fetch(pageUrl, {
+      headers: { Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8' },
+      credentials: 'omit',
+      signal: controller.signal,
+    });
+    if (!res.ok) return undefined;
+    const html = (await res.text()).slice(0, 60_000);
+    const metaTags = html.matchAll(/<meta\b[^>]*>/gi);
+    let fallbackImg: string | undefined;
+    for (const m of metaTags) {
+      const tag = m[0];
+      const prop = (getAttr(tag, 'property') || getAttr(tag, 'name') || '').toLowerCase();
+      if (prop === 'og:image' || prop === 'og:image:secure_url' || prop === 'twitter:image' || prop === 'twitter:image:src') {
+        const resolved = resolveUrl(getAttr(tag, 'content'), pageUrl);
+        if (resolved && !/favicon|sprite|1x1|\.svg($|\?)/i.test(resolved)) {
+          if (prop.startsWith('og:image')) return resolved;
+          fallbackImg = fallbackImg ?? resolved;
+        }
+      }
+    }
+    if (fallbackImg) return fallbackImg;
+    return firstImageFromHtml(html, pageUrl);
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+/**
  * Downloads a candidate preview image locally and compresses it to short-edge <= 512px WebP
  * so Stage 2 Flash visual reranking stays fast and strictly obeys cost limits.
  */

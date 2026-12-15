@@ -117,25 +117,75 @@ export class TasteAgentDB extends Dexie {
   }
 }
 
-const RETIRED_BUILTIN_SOURCE_IDS = ['src_godly', 'src_siteinspire', 'src_hoverstates', 'src_itsnicethat'];
+const RETIRED_BUILTIN_SOURCE_IDS = [
+  'src_godly',
+  'src_siteinspire',
+  'src_hoverstates',
+  'src_itsnicethat',
+  'src_minimalissimo',
+  'src_designboom',
+  'src_colossal',
+  'src_bpando',
+];
+
+const CURATOR_SOURCES_VERSION_KEY = 'curatorSourcesVersion';
+const CURRENT_CURATOR_SOURCES_VERSION = 2;
 
 export async function ensureDefaultCuratorSources(): Promise<CuratorSource[]> {
-  const existing = await db.curatorSources.toArray();
+  const [existing, verRecord] = await Promise.all([
+    db.curatorSources.toArray(),
+    db.settings.get(CURATOR_SOURCES_VERSION_KEY),
+  ]);
+  const version = typeof verRecord?.value === 'number' ? verRecord.value : 0;
+
   if (existing.length === 0) {
-    await db.curatorSources.bulkPut(DEFAULT_CURATOR_SOURCES);
+    await db.transaction('rw', [db.curatorSources, db.settings], async () => {
+      await db.curatorSources.bulkPut(DEFAULT_CURATOR_SOURCES);
+      await db.settings.put({ key: CURATOR_SOURCES_VERSION_KEY, value: CURRENT_CURATOR_SOURCES_VERSION });
+    });
     return DEFAULT_CURATOR_SOURCES;
   }
-  const hasRetired = existing.some((s) => s.builtin && RETIRED_BUILTIN_SOURCE_IDS.includes(s.id));
-  if (hasRetired) {
-    await db.transaction('rw', db.curatorSources, async () => {
+
+  const hasBuiltins = existing.some((s) => s.builtin);
+  if (hasBuiltins && version < CURRENT_CURATOR_SOURCES_VERSION) {
+    const existingIds = new Set(existing.map((s) => s.id));
+    const missingBuiltins = DEFAULT_CURATOR_SOURCES.filter((s) => !existingIds.has(s.id));
+    await db.transaction('rw', [db.curatorSources, db.settings], async () => {
       await db.curatorSources.bulkDelete(RETIRED_BUILTIN_SOURCE_IDS);
-      const remainingIds = new Set((await db.curatorSources.toArray()).map((s) => s.id));
-      const toAdd = DEFAULT_CURATOR_SOURCES.filter((s) => !remainingIds.has(s.id));
-      if (toAdd.length > 0) await db.curatorSources.bulkPut(toAdd);
+      if (missingBuiltins.length > 0) await db.curatorSources.bulkPut(missingBuiltins);
+      await db.settings.put({ key: CURATOR_SOURCES_VERSION_KEY, value: CURRENT_CURATOR_SOURCES_VERSION });
     });
     return db.curatorSources.toArray();
   }
   return existing;
+}
+
+const CURATOR_SEEN_KEY = 'curatorSeenUrls';
+const SEEN_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+
+export async function getSeenCuratorUrls(): Promise<Set<string>> {
+  const record = await db.settings.get(CURATOR_SEEN_KEY);
+  const map = (record?.value && typeof record.value === 'object' ? record.value : {}) as Record<string, number>;
+  const cutoff = Date.now() - SEEN_TTL_MS;
+  const active = new Set<string>();
+  for (const [url, ts] of Object.entries(map)) {
+    if (typeof ts === 'number' && ts >= cutoff) active.add(url);
+  }
+  return active;
+}
+
+export async function markCuratorUrlsSeen(urls: readonly string[]): Promise<void> {
+  if (urls.length === 0) return;
+  const record = await db.settings.get(CURATOR_SEEN_KEY);
+  const existing = (record?.value && typeof record.value === 'object' ? record.value : {}) as Record<string, number>;
+  const now = Date.now();
+  const cutoff = now - SEEN_TTL_MS;
+  const pruned: Record<string, number> = {};
+  for (const [u, ts] of Object.entries(existing)) {
+    if (typeof ts === 'number' && ts >= cutoff) pruned[u] = ts;
+  }
+  for (const u of urls) pruned[u] = now;
+  await db.settings.put({ key: CURATOR_SEEN_KEY, value: pruned });
 }
 
 export const CURATOR_SCHEDULE_KEY = 'curatorSchedule';

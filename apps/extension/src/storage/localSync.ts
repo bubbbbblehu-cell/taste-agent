@@ -355,6 +355,13 @@ You are connected to the user's **local-first Taste Agent** via the \`taste-agen
 2. Pick the capsule matching the task's surface archetype (\`showcase\`, \`editorial\`, \`product_app\`, etc.) and call \`get_capsule_prompt(capsule_id, target="ui_code", include_images=true)\`.
 3. Inspect BOTH the compiled rules/Anti-Patterns AND the inline reference screenshots + measured CSS tokens before writing code. Never violate the capsule's Anti-Patterns.
 
+## 1b. Mandatory Post-Generation Aesthetic Critique & Auto-Revision Loop
+After writing or editing any UI page, NEVER deliver without verifying:
+1. Call \`critique_output(capsule_id, target_url, surface_type, attempt=1, include_images=true)\` pointing to your local \`http://localhost:*\` server or local \`.html\` preview.
+2. Review every exact offending CSS selector in \`violations[]\` AND visually compare the rendered screenshot against the attached capsule reference anchors.
+3. If \`nextAction === "REVISE_AND_RECHECK"\`, fix the code and re-run \`critique_output(..., attempt=attempt+1)\` automatically (up to 3 rounds max) until \`passed === true\`.
+4. Include a 1-line aesthetic audit summary (attempt, score, shadow/gradient/whitespace/accent stats) in your final response.
+
 ## 2. Daily Taste Feed Digest (Great for Codex Automations)
 When asked for a daily design digest or new inspirations (including scheduled Codex Automations):
 1. Call \`list_taste_capsules\` and \`get_taste_feed(status="pending", limit=8, include_images=true)\`.

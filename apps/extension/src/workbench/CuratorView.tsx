@@ -293,6 +293,7 @@ export function CuratorView({
   );
   const [sceneQuery, setSceneQuery] = useState('');
   const [includeResurface, setIncludeResurface] = useState(true);
+  const [enableWebSearch, setEnableWebSearch] = useState(true);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<CuratorProgress | null>(null);
   const [lastRun, setLastRun] = useState<CuratorRunOutput | null>(null);
@@ -360,6 +361,7 @@ export function CuratorView({
         capsuleIds: capIds,
         sceneQuery: sceneQuery.trim() || undefined,
         includeResurface,
+        enableWebSearch,
         onProgress: setProgress,
         signal: controller.signal,
       });
@@ -532,6 +534,15 @@ export function CuratorView({
               <label className="flex cursor-pointer items-center gap-1.5 text-muted hover:text-ink">
                 <input
                   type="checkbox"
+                  checked={enableWebSearch}
+                  onChange={(e) => setEnableWebSearch(e.target.checked)}
+                  className="accent-ink"
+                />
+                <span>联网搜索全网</span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-1.5 text-muted hover:text-ink">
+                <input
+                  type="checkbox"
                   checked={includeResurface}
                   onChange={(e) => setIncludeResurface(e.target.checked)}
                   className="accent-ink"
@@ -556,19 +567,29 @@ export function CuratorView({
 
           {!running && lastRun && (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-muted">
-              <span>
-                信源成功 {lastRun.fetchedSources}
-                {lastRun.failedSources > 0 ? `（${lastRun.failedSources} 个超时已跳过）` : ''}
-              </span>
-              <span>·</span>
-              <span>
-                拉取 {lastRun.rawCount} 条 → 初筛 {lastRun.prefilteredCount} 条 → 看图精选 {lastRun.pickedCount} 条
-                {lastRun.resurfacedCount > 0 ? ` + ${lastRun.resurfacedCount} 条旧藏唤醒` : ''}
-              </span>
-              <span>·</span>
-              <span className="font-mono">
-                消耗 {formatTokens(lastRun.usage.inputTokens + lastRun.usage.outputTokens)} tokens
-              </span>
+              {lastRun.emptyNotice ? (
+                <span>{lastRun.emptyNotice}</span>
+              ) : (
+                <>
+                  <span>
+                    {lastRun.webSearchCount > 0 ? `全网搜到 ${lastRun.webSearchCount} 个 + ` : ''}
+                    公开源成功 {lastRun.fetchedSources}
+                    {lastRun.failedSources > 0 ? `（${lastRun.failedSources} 个超时已跳过）` : ''}
+                  </span>
+                  <span>·</span>
+                  <span>
+                    候选 {lastRun.rawCount} → 去重初筛 {lastRun.prefilteredCount} → 看图精选 {lastRun.pickedCount}
+                    {lastRun.resurfacedCount > 0 ? ` + ${lastRun.resurfacedCount} 条旧藏唤醒` : ''}
+                  </span>
+                  <span>·</span>
+                  <span className="font-mono">
+                    消耗 {formatTokens(lastRun.usage.inputTokens + lastRun.usage.outputTokens)} tokens
+                  </span>
+                  {lastRun.webSearchNote && (
+                    <span className="text-faint">（联网提示：{lastRun.webSearchNote}）</span>
+                  )}
+                </>
+              )}
             </div>
           )}
 
