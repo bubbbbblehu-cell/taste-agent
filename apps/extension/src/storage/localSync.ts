@@ -1,6 +1,7 @@
 import {
   ExternalFeedbackItemSchema,
   ExternalInboxItemSchema,
+  ExternalRuleItemSchema,
   SyncIndexSchema,
   SyncRecordIdSchema,
   SyncedFeedFileSchema,
@@ -105,12 +106,15 @@ async function compressInboxImage(rawBlob: Blob): Promise<{ blob: Blob; width: n
  * Absorbs items dropped by Codex (or other local workflows) into `<syncDir>/inbox/*.json`
  * and `<syncDir>/inbox/media/<file>`, then deletes processed inbox files to prevent duplicates.
  */
-async function ingestExternalInbox(directory: Directory): Promise<{ importedAssets: number; importedFeedback: number }> {
+async function ingestExternalInbox(
+  directory: Directory
+): Promise<{ importedAssets: number; importedFeedback: number; importedRules: number }> {
   const inboxDir = (await directory.getDirectoryHandle('inbox', { create: true })) as Directory;
   const inboxMediaDir = await inboxDir.getDirectoryHandle('media', { create: true });
 
   let importedAssets = 0;
   let importedFeedback = 0;
+  let importedRules = 0;
   let queuedWebsites = false;
 
   const capsules = await db.capsules.toArray();
@@ -122,6 +126,55 @@ async function ingestExternalInbox(directory: Directory): Promise<{ importedAsse
     const raw = await readRecord(inboxDir, name);
     if (!raw || typeof raw !== 'object') continue;
     const now = new Date().toISOString();
+
+    // Case 0: Conversational aesthetic rule dropped from Codex (`remember_taste_rule`)
+    const ruleParsed = ExternalRuleItemSchema.safeParse(raw);
+    if (ruleParsed.success) {
+      const item = ruleParsed.data;
+      const latestCapsules = await db.capsules.toArray();
+      if (latestCapsules.length === 0) continue; // Keep in inbox until user creates a capsule
+
+      const targetCapsule =
+        (item.capsuleId ? latestCapsules.find((c) => c.id === item.capsuleId) : undefined) ??
+        (item.capsuleName
+          ? latestCapsules.find((c) => c.name.toLowerCase() === item.capsuleName!.trim().toLowerCase()) ??
+            latestCapsules.find(
+              (c) =>
+                c.name.toLowerCase().includes(item.capsuleName!.trim().toLowerCase()) ||
+                item.capsuleName!.trim().toLowerCase().includes(c.name.toLowerCase())
+            )
+          : undefined) ??
+        latestCapsules.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+
+      if (targetCapsule) {
+        const listKey = item.ruleType === 'anti_pattern' ? 'antiPatterns' : 'principles';
+        const existingList = targetCapsule.constitution[listKey];
+        const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+        const duplicate = existingList.some((r) => norm(r.text) === norm(item.text));
+        if (!duplicate) {
+          const nextList = [
+            ...existingList,
+            {
+              id: crypto.randomUUID(),
+              text: item.text.trim(),
+              pinned: item.pinned,
+              userAuthored: true,
+            },
+          ];
+          await db.capsules.update(targetCapsule.id, {
+            constitution: {
+              ...targetCapsule.constitution,
+              [listKey]: nextList,
+            },
+            constitutionUpdatedAt: now,
+            updatedAt: now,
+          });
+          importedRules++;
+        }
+        await removeFile(inboxDir, name);
+      }
+      continue;
+    }
 
     // Case 1: External feedback (liked/skipped/disliked from Codex)
     const fbParsed = ExternalFeedbackItemSchema.safeParse(raw);
@@ -255,7 +308,7 @@ async function ingestExternalInbox(directory: Directory): Promise<{ importedAsse
   if (queuedWebsites) {
     void kickBookmarkQueue().catch(() => undefined);
   }
-  return { importedAssets, importedFeedback };
+  return { importedAssets, importedFeedback, importedRules };
 }
 
 async function openFile(directory: FileSystemDirectoryHandle, name: string): Promise<File | null> {
@@ -351,9 +404,9 @@ description: "Connect Codex to your personal local-first Taste Agent: read Taste
 You are connected to the user's **local-first Taste Agent** via the \`taste-agent\` MCP server and local sync directory \`${syncDirHint}\` (override via \`TASTE_AGENT_DIR\`).
 
 ## 1. Before Designing or Writing Any UI Code
-1. Call \`list_taste_capsules\` to see the user's scene-isolated Taste Capsules.
-2. Pick the capsule matching the task's surface archetype (\`showcase\`, \`editorial\`, \`product_app\`, etc.) and call \`get_capsule_prompt(capsule_id, target="ui_code", include_images=true)\`.
-3. Inspect BOTH the compiled rules/Anti-Patterns AND the inline reference screenshots + measured CSS tokens before writing code. Never violate the capsule's Anti-Patterns.
+1. Call \`recall_taste_for_task(task, target="ui_code", surface_type?, include_images=true)\` first — in one call it selects the best matching Taste Capsule, returns its compiled prompt, locked Anti-Patterns, recent conversational rules, and inline WebP reference screenshots.
+2. If you want to switch to a different capsule from \`alternatives[]\`, call \`get_capsule_prompt(capsule_id, target="ui_code", include_images=true)\`.
+3. Inspect BOTH the compiled rules/Anti-Patterns AND the inline reference screenshots + measured CSS tokens before writing code. Never violate the capsule's Anti-Patterns or \`recentConversationalRules\`.
 
 ## 1b. Mandatory Post-Generation Aesthetic Critique & Auto-Revision Loop
 After writing or editing any UI page, NEVER deliver without verifying:
@@ -369,38 +422,18 @@ When asked for a daily design digest or new inspirations (including scheduled Co
 3. If \`get_taste_feed\` is empty or the user asks to find fresh references for a specific brief, read the target capsule's principles & Anti-Patterns first, search the web for 5–6 authentic high-craft websites matching those constraints (avoiding generic SaaS/AI templates), and present them cleanly.
 4. End by inviting the user to reply with any photo/screenshot, URL, or quick feedback (e.g. "save #2 to 作品先出场" or "dislike #4 too glossy").
 
-## 3. Saving Photos, Links & Feedback Back to Taste Agent (\`inbox/\`)
-Because the \`taste-agent\` MCP server is strictly read-only, whenever the user sends you an image/screenshot, shares a URL to save, or gives like/dislike feedback on a Taste Feed item:
-- Write a JSON file into \`${syncDirHint}/inbox/<timestamp>-<slug>.json\` (create \`inbox/\` and \`inbox/media/\` if needed).
-- **To save a photo or website**:
-  - If an image file is attached, copy it into \`${syncDirHint}/inbox/media/<safe-filename>.png\` (single-segment filename: \`[A-Za-z0-9._-]+\`).
-  - Write \`${syncDirHint}/inbox/<id>.json\`:
-    \`\`\`json
-    {
-      "kind": "asset",
-      "title": "Short descriptive title",
-      "url": "https://example.com (optional for pure images)",
-      "mediaType": "image",
-      "imageFile": "safe-filename.png",
-      "likes": "What the user liked or asked to capture",
-      "dislikes": "Optional anti-pattern note",
-      "capsuleName": "Optional target capsule name",
-      "sourceLabel": "Codex"
-    }
-    \`\`\`
-- **To record dislike / skip feedback on a Taste Feed item**:
-  - Write \`${syncDirHint}/inbox/feedback-<id>.json\`:
-    \`\`\`json
-    {
-      "kind": "feedback",
-      "canonicalUrl": "https://...",
-      "title": "Item title",
-      "verdict": "disliked",
-      "reason": "Too glossy / generic gradient template",
-      "sourceLabel": "Codex"
-    }
-    \`\`\`
-- Confirm concisely to the user that the item has been queued in \`${syncDirHint}/inbox/\` and will be absorbed automatically next time they open Taste Agent.
+## 3. Bidirectional Taste Memory Tools (No Manual Shell Needed)
+Whenever the user shares a photo/screenshot/URL, rates a Taste Feed pick, or corrects your design taste during a session, call the dedicated MCP memory tools directly (they validate schemas and write safely into \`${syncDirHint}/inbox/\`):
+
+- **Save a photo, screenshot, or website URL**:
+  \`save_taste_reference(title, url?, image_path?, image_base64?, likes?, dislikes?, capsule_name?)\`
+- **Record like / skip / dislike feedback**:
+  \`record_taste_feedback(url, title?, verdict="disliked"|"skipped"|"saved", reason?)\`
+- **Remember a conversational design preference or hard ban**:
+  \`remember_taste_rule(rule_type="principle"|"anti_pattern", text, capsule_name?, pinned?, evidence?)\`
+  *(Recalled immediately by \`recall_taste_for_task\`, and absorbed automatically into the capsule constitution as a user-authored rule on next workbench sync.)*
+
+Confirm concisely to the user what was saved into their Taste Memory.
 `;
 }
 
@@ -411,6 +444,7 @@ export async function syncLocalDirectory(expected?: Directory): Promise<{
   feedCount: number;
   importedAssets: number;
   importedFeedback: number;
+  importedRules: number;
 }> {
   return navigator.locks.request('taste-agent-sync', async () => {
     const directory = await readSyncDirectory();
@@ -418,8 +452,8 @@ export async function syncLocalDirectory(expected?: Directory): Promise<{
     if (expected && !await directory.isSameEntry(expected)) throw new Error('同步目录已更改，请重试');
     if (await directory.queryPermission(READ_WRITE) !== 'granted') throw new Error('请重新授权目录写入');
 
-    // Step 1: Absorb any new photos, links, or feedback dropped by Codex into inbox/
-    const { importedAssets, importedFeedback } = await ingestExternalInbox(directory);
+    // Step 1: Absorb any new photos, links, feedback, or rules dropped by Codex into inbox/
+    const { importedAssets, importedFeedback, importedRules } = await ingestExternalInbox(directory);
 
     // Step 2: Export capsules, references, and Taste Feed snapshot
     const snapshot = await readSyncSnapshot();
@@ -531,6 +565,7 @@ export async function syncLocalDirectory(expected?: Directory): Promise<{
       feedCount: syncedFeedCandidates.length,
       importedAssets,
       importedFeedback,
+      importedRules,
     };
   });
 }
@@ -544,13 +579,14 @@ async function removeMedia(directory: FileSystemDirectoryHandle, id: string, pat
 export async function reportSync(directory?: Directory): Promise<void> {
   let result: { message: string; error?: boolean };
   try {
-    const { changed, capsules, references, feedCount, importedAssets, importedFeedback } =
+    const { changed, capsules, references, feedCount, importedAssets, importedFeedback, importedRules } =
       await syncLocalDirectory(directory);
     const inboxParts = [
-      importedAssets > 0 ? `吸收 ${importedAssets} 条新素材` : '',
+      importedAssets > 0 ? `${importedAssets} 条新素材` : '',
+      importedRules > 0 ? `${importedRules} 条审美规则` : '',
       importedFeedback > 0 ? `${importedFeedback} 条反馈` : '',
     ].filter(Boolean);
-    const inboxText = inboxParts.length > 0 ? `；从收件箱${inboxParts.join('、')}` : '';
+    const inboxText = inboxParts.length > 0 ? `；从收件箱吸收 ${inboxParts.join('、')}` : '';
     result = {
       message: `已同步 ${capsules} 个胶囊、${references} 条参考和 ${feedCount} 条 Taste Feed（更新 ${changed} 个文件）${inboxText}`,
     };

@@ -1,16 +1,17 @@
 ---
 name: taste-agent
-description: "Connect Codex to your local-first Taste Agent: read Taste Capsules & reference screenshots before UI work, deliver daily Taste Feed digests via Codex Automations, and save user photos, links, and dislike feedback back into ~/.taste-agent/inbox/."
+description: "Connect Codex to your local-first Taste Agent Memory Layer: one-shot recall of Taste Capsules & reference screenshots before UI work, mandatory Chrome aesthetic critique loop, daily Taste Feed digests, and direct MCP memory writes (save references, record feedback, remember conversational design rules)."
 ---
 
-# Taste Agent — Personal Design Taste & Discovery Skill for Codex
+# Taste Agent — Personal Design Taste Memory & Critique Skill for Codex
 
 You are connected to the user's **local-first Taste Agent** via the `taste-agent` MCP server and the synced directory `~/.taste-agent` (or `$TASTE_AGENT_DIR`).
 
-## 1. Before Designing or Writing Any UI Code
-1. Call `list_taste_capsules` to see the user's scene-isolated Taste Capsules.
-2. Select the capsule that matches the task's surface archetype (`showcase`, `editorial`, `product_app`, etc.) and call `get_capsule_prompt(capsule_id, target="ui_code", include_images=true)`.
-3. Inspect **both** the compiled specification / Anti-Patterns **and** the attached `image/webp` reference screenshots + measured CSS tokens before writing code. Strictly obey every Anti-Pattern rule.
+## 1. Before Designing or Writing Any UI Code (One-Shot Recall)
+1. Call `recall_taste_for_task(task, target="ui_code", surface_type?, include_images=true)` first.
+   - In a single tool call, it selects the best matching Taste Capsule, returns its compiled specification, locked Anti-Patterns, any recent conversational rules waiting in `inbox/`, and inline `image/webp` reference screenshots.
+2. If the user explicitly names a different capsule (or one of `alternatives[]` fits better), call `get_capsule_prompt(capsule_id, target="ui_code", include_images=true)`.
+3. Inspect **both** the compiled specification / Anti-Patterns / `recentConversationalRules` **and** the attached `image/webp` reference screenshots + measured CSS tokens before writing code. Strictly obey every Anti-Pattern rule.
 
 ## 1b. Mandatory Post-Generation Aesthetic Critique & Auto-Revision Loop (F16)
 After writing or modifying any UI page, **NEVER deliver without verifying**:
@@ -32,44 +33,33 @@ When running a scheduled daily digest or when the user asks what new inspiration
    - Title & clickable URL
    - Match score (`x/10`) & source
    - Concrete 1-sentence reason connecting it to the user's specific capsule principles (no vague adjectives)
-3. If `get_taste_feed` has fewer than 3 fresh items (or the user asks to hunt for a specific design brief), read the target capsule's principles and Anti-Patterns, use web search to discover 5 authentic, non-template design references that obey the user's constraints, and present them clearly.
-4. Close with a short prompt reminding the user they can reply directly with:
-   - Any photo/screenshot or URL they want saved into Taste Agent (optionally naming a capsule and what they liked/disliked), or
-   - Quick verdicts on the list (e.g., `收 #2 进作品先出场`, `避雷 #4 渐变太重`).
+3. If `get_taste_feed` has fewer than 3 fresh items (or the user asks to hunt for a specific design brief), call `recall_taste_for_task` first to read the principles and Anti-Patterns, then search the web to discover 5 authentic, non-template design references that obey the user's constraints.
+4. Close with a short reminder that the user can reply directly with any photo/URL to save, quick verdicts on the list, or a new taste rule to remember.
 
-## 3. Saving Photos, Links, and Feedback Back to Taste Agent (`~/.taste-agent/inbox/`)
-The `taste-agent` MCP server is intentionally read-only. To send new references or feedback back to the Chrome extension, write clean JSON files into `${TASTE_AGENT_DIR:-~/.taste-agent}/inbox/` (creating `inbox/` and `inbox/media/` if they do not exist):
+## 3. Bidirectional Taste Memory Tools (Write Back Without Shell Scripts)
+Whenever the user shares a reference, rates a suggestion, or corrects your aesthetic choices during a conversation, **always call the dedicated MCP memory tools directly** (never hand-craft JSON via shell):
 
-### A. Save an image, screenshot, or website URL
-1. If the user attached an image or screenshot, copy it into `${TASTE_AGENT_DIR:-~/.taste-agent}/inbox/media/<safe-filename>.png` (single-segment filename matching `[A-Za-z0-9._-]+`, never `..`).
-2. Write `${TASTE_AGENT_DIR:-~/.taste-agent}/inbox/<timestamp>-<slug>.json`:
-```json
-{
-  "kind": "asset",
-  "title": "Concise descriptive title",
-  "url": "https://example.com",
-  "mediaType": "image",
-  "imageFile": "20261215-ref.png",
-  "likes": "What the user liked or asked to remember",
-  "dislikes": "Optional anti-pattern note",
-  "capsuleName": "Optional target capsule name",
-  "sourceLabel": "Codex"
-}
-```
-*(Omit `url` for pure photos/screenshots; set `mediaType: "website"` when saving a website URL; omit `imageFile` when saving a bare URL so Taste Agent captures its full viewport screenshot & real CSS tokens automatically.)*
+### A. Save a photo, screenshot, or website URL
+Call `save_taste_reference`:
+- `title`: concise descriptive title
+- `url`: website URL (if provided without image, Taste Agent captures full viewport screenshot & real CSS tokens automatically)
+- `image_path` or `image_base64`: local image/screenshot to copy into `inbox/media/`
+- `likes` / `dislikes`: what the user liked or wants to avoid
+- `capsule_name` or `capsule_id`: optional target capsule
 
-### B. Record like/skip/dislike feedback on a Taste Feed item
-Write `${TASTE_AGENT_DIR:-~/.taste-agent}/inbox/feedback-<timestamp>.json`:
-```json
-{
-  "kind": "feedback",
-  "canonicalUrl": "https://example.com/",
-  "title": "Reference title",
-  "verdict": "disliked",
-  "reason": "Too glossy / generic gradient template",
-  "sourceLabel": "Codex"
-}
-```
+### B. Record like / skip / dislike feedback on a reference
+Call `record_taste_feedback`:
+- `url`: reference URL
+- `title`: reference title
+- `verdict`: `"saved"` | `"skipped"` | `"disliked"`
+- `reason`: concrete reason (especially important for `"disliked"` items)
 
-### C. Confirm cleanly
-After writing to `inbox/`, reply briefly confirming what was queued and noting that Taste Agent will absorb it automatically on next sync / workbench open.
+### C. Persist a conversational design correction as a permanent rule
+Whenever the user says things like *"记住，以后不要用大圆角胶囊按钮"* or *"我的作品集留白一定要够大"*, call `remember_taste_rule`:
+- `rule_type`: `"principle"` (positive rule) or `"anti_pattern"` (hard ban)
+- `text`: concrete, verifiable wording (no vague adjectives)
+- `capsule_name` or `capsule_id`: target capsule
+- `pinned`: `true` if the user explicitly emphasized it as a hard rule
+- `evidence`: brief note on what triggered the correction
+
+*(Rules saved via `remember_taste_rule` are immediately returned by `recall_taste_for_task` in subsequent turns, and absorbed automatically into the target capsule constitution as user-authored rules on next workbench sync.)*

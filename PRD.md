@@ -1,11 +1,11 @@
 # Taste Agent — 产品需求文档（PRD）
 
-> **版本**：v1.0  
-> **状态**：Draft → Ready for Build  
-> **近期交付范围**：网站、图片与轻量化视频吸收（小红书批量收割遇到视频卡片时在站内打开笔记弹层播放并连拍 6 帧拼成 1 张 Storyboard WebP，本地视频拖入同样自动抽 6 帧拼图；**禁止对仅有封面的视频执行解析**；第二层宪法提炼与 Prompt 编译严格只传结构化 JSON，不传原图与原视频）。  
+> **版本**：v1.5  
+> **状态**：核心闭环已交付（Chrome MV3 扩展 + 本地 MCP 10 工具 + Codex 双向审美记忆与自动验收闭环 + TasteBench 评测）  
+> **近期交付范围**：网站、图片与轻量化视频吸收（小红书批量收割遇到视频卡片时在站内打开笔记弹层播放并连拍 6 帧拼成 1 张 Storyboard WebP，本地视频拖入同样自动抽 6 帧拼图；**禁止对仅有封面的视频执行解析**；第二层宪法提炼与 Prompt 编译严格只传结构化 JSON，不传原图与原视频）；面向 Codex 等通用 Agent 的**双向审美记忆外挂**（一键召回、对话沉淀规则、存图/反馈回流、真机 Chrome 像素验收自修正闭环）。  
 > **开发前约定**：开发任何功能之前，必须先把功能点写入本 PRD，与用户确认取舍后再开始编码。
 >
-> **产品定位**：本地优先（Local-first）的个人审美大脑（Personal Taste Agent）——将散落在 **Instagram、X、小红书与 Chrome 书签** 中的网站、视频与视觉收藏批量吸收，按场景沉淀为**审美胶囊（Taste Capsules）**，内化编译为高质量 Prompt，并通过 **MCP** 实时注入给外部 AI Agent（Cursor、Claude Code、生图/生视频工具等）。
+> **产品定位**：本地优先（Local-first）的**个人审美记忆层与通用 Agent 外挂（Personal Taste Memory Layer）**——浏览器端负责低摩擦采集（Instagram、X、小红书、Chrome 书签与随手收录）与视觉校准，按场景沉淀为**审美胶囊（Taste Capsules）**；干活、生成与改稿交给通用 Agent（Codex、Cursor、Claude Code 等），通过标准 **MCP 工具集**实现“按任务召回审美记忆 → 带着锚点图产出 → 真机像素质检自动返工 → 对话纠偏实时写回记忆”的完整闭环。
 
 ---
 
@@ -21,6 +21,7 @@
    - [5.3 审美胶囊（Taste Capsules）工作台](#53-审美胶囊taste-capsules工作台)
    - [5.4 多目标 Prompt 编译器](#54-多目标-prompt-编译器)
    - [5.5 本地 MCP Server 与外部 Agent 集成](#55-本地-mcp-server-与外部-agent-集成)
+   - [5.6 召回策略与兜底机制](#56-召回策略与兜底机制系统可靠性与控费保障)
 6. [核心用户旅程（User Flows）](#6-核心用户旅程user-flows)
 7. [技术架构与数据契约](#7-技术架构与数据契约)
 8. [风控、隐私与成本控制](#8-风控隐私与成本控制)
@@ -65,11 +66,11 @@
 
 ### 3.1 版本路线图
 
-| 版本 | 周期 | 核心目标 | 包含模块 | 明确不做（Out of Scope） |
+| 版本 | 状态 | 核心目标 | 包含模块 | 边界说明 |
 | :--- | :--- | :--- | :--- | :--- |
-| **V1（当前目标）** | **1 周** | 打穿「吃灰收藏导入 → 吸收拆解 → 审美胶囊 → 编译 Prompt → MCP 输出」核心闭环 | Chrome 插件（侧边栏 + 全屏工作台）、IG / X / 小红书伴随式采集、Chrome 书签批量解析、网站/视频 DNA 抽取、**审美胶囊管理**、多目标 Prompt 编译器、本地 MCP Server | 不做云端数据库/多端同步、不做主动发现推流 Agent、不做微信/移动端 Bot、不做社区 |
-| **V1.5** | +1–2 周 | 闭环验收与增长传播 | `critique_output`（Taste Critic 审美验收闭环）、本地视频/截屏文件夹批量拖拽、可分享《个人审美诊断报告》长图、Chrome Web Store 公开上架 | 仍保持 Local-first |
-| **V2** | +1 个月 | 高频留存与生态扩展 | 主动发现 Agent（高纯度信源每日限量策展 + 旧藏唤醒）、移动端随手收集入口（iOS Share Extension / 飞书/Telegram Bot）、可选云同步与团队共享胶囊 | — |
+| **V1（已交付）** | ✅ 已完成 | 打穿「吃灰收藏导入 → 吸收拆解 → 审美胶囊 → 编译 Prompt → MCP 只读输出」基础闭环 | Chrome MV3 扩展（侧边栏 + 全屏策展工作台）、IG / X / 小红书伴随式采集、Chrome 书签批量解析、网站 DOM/CSS 抽取、视频 6 帧 Storyboard、Point and Chat 屏幕指向对话、审美胶囊 + 多目标 Prompt 编译器、Token 账本、好友转发试用、本地目录同步与基础 MCP | 100% Local-first，零云端数据库 |
+| **V1.5（当前版本）** | ✅ 已完成 | 升级为**通用 Agent（Codex）的完整审美记忆外挂与质量闭环** | **F12 TasteBench** 本地可复现 3-Arm 消融评测；**F13 Taste Feed** 主动发现与定时更新（高纯度数字源 + Gemini 原生联网搜索）；**F14 A/B 审美校准**（70% 0-Token 盲选）；**F15 Codex 原生集成**；**F16 `critique_output`** 真机 Chrome 像素验收与最多 3 轮自动返工闭环；**F17 双向审美记忆工具集**（一键任务召回 + 存图/反馈/对话规则直接写回记忆） | `mcp-server` 零模型推理；仅限 `inbox/` 安全沙箱写入 |
+| **V2（规划中）** | 🗺️ 规划 | 轻量化生态分发与跨设备体验 | 浏览器端体验进一步做轻（聚焦极速采集与视觉校准）、手机照片无痛入库（AirDrop/iCloud 文件夹监听）、可分享《个人审美 DNA 报告》长图、一键安装分发给更多通用 Agent、可选端到端加密同步与团队共享胶囊 | 保持用户对记忆资产的本地主权 |
 
 ---
 
@@ -264,15 +265,20 @@
 - 同时支持一键下载单个胶囊的 `SKILL.md` / `TASTE.md`、复制纯 Prompt 或一键**「复制完整交接包」**（合并编译 Prompt + Top 3 标杆作品的审美支点、用户批注与实测 CSS Token），确保零 MCP 环境也能立刻交给下游 AI 干活。
 
 #### F11. 本地 MCP Server 工具集（`packages/mcp-server`）
-通过标准 `stdio` 协议（零端口冲突、免公网部署）直接挂入 Cursor、Claude Code、Codex、Windsurf 等客户端，V1 暴露 **4 个核心工具**（默认支持多模态返回本地标杆参考图，避免下游只看纯文本盲人摸象；预留第 5 个给 V1.5）：
+通过标准 `stdio` 协议（零端口冲突、免公网部署、0 模型推理）直接挂入 Codex、Cursor、Claude Code、Windsurf 等通用 Agent 客户端，现已暴露 **10 个完整双向记忆与验收工具**（默认支持内联 `image/webp` / `image/png` 多模态返回；既有目录严格只读，写入工具仅限 `TASTE_AGENT_DIR/inbox/` 安全沙箱）：
 
-| MCP Tool 名称 | 入参 | 返回内容 | 典型使用场景 |
-| :--- | :--- | :--- | :--- |
-| **`list_taste_capsules`** | 无 | 所有审美胶囊清单（`id`, `name`, `description`, `primaryMedia`, `assetCount`, `updatedAt`） | 让 Coding Agent 先看用户有哪些审美胶囊，根据当前任务选最合适的一个 |
-| **`get_capsule_prompt`** | `capsule_id: string`, `target?: 'ui_code' \| 'video_gen' \| 'image_gen' \| 'general'`, `include_images?: boolean` (默认 `true`), `max_references?: number` (默认 `3`) | 该胶囊编译好的 Prompt + Top 标杆参考摘要（审美支点、用户批注、实测 CSS Token）+ **内联 MCP `image/webp` 标杆参考图块** | 一次调用同时让下游 Agent 读懂规则并「亲眼看见」标杆画面，直接照着出活 |
-| **`search_capsule_references`** | `query: string`, `capsule_id?: string`, `limit?: number` | 按关键词/页面原型（`surfaceArchetype`）/审美支点/色系/氛围匹配出的 Top 3–5 条原始素材摘要、出处 URL 与本地参考图路径 | 当下游 Agent 需要具体参考某类 Hero 排版、工具布局或转场风格时精准查库 |
-| **`get_reference_detail`** | `asset_id: string`, `include_images?: boolean` (默认 `true`) | 单条参考网站/视频的完整 `AestheticDNA`、真实 CSS 样式表、用户批注、本地路径与**内联 `image/webp` 截图块** | 深度拆解某一条高价值参考案例 |
-| *(V1.5 预留)* **`critique_output`** | `image_path: string`, `capsule_id: string` | 对照胶囊原则与 Anti-Patterns 的逐条验收打分与修改指令 | 下游 Agent 写完页面截图自检，自动打回重改直到去 AI 味 |
+| 分组 | MCP Tool 名称 | 核心入参 | 返回 / 行为 | 典型使用场景 |
+| :--- | :--- | :--- | :--- | :--- |
+| **一键召回** | **`recall_taste_for_task`** | `task`, `target?`, `surface_type?`, `include_images?`, `max_references?` | 0-Token 中英文语义路由选出最佳胶囊，一次返回编译 Prompt + 锁定禁令 + `inbox/` 待同步对话规则 + 内联标杆截图 | 通用 Agent 干活前调用 1 次即可拿到完整审美上下文 |
+| **只读检索** | **`list_taste_capsules`** | 无 | 所有审美胶囊清单（`id`, `name`, `description`, `primaryMedia`, `assetCount`, `updatedAt`） | 查看用户有哪些场景隔离的审美胶囊 |
+| **只读检索** | **`get_capsule_prompt`** | `capsule_id`, `target?`, `include_images?`, `max_references?` | 指定胶囊编译 Prompt + Top 标杆参考摘要与实测 CSS Token + 内联 `image/webp` 截图 | 显式指定或切换某个胶囊的审美规范 |
+| **只读检索** | **`search_capsule_references`** | `query`, `capsule_id?`, `limit?` | 按关键词/页面原型/审美支点/色系/标签匹配 Top 参考摘要与本地路径 | 精准查库找某类 Hero 排版、工具布局或动态风格 |
+| **只读检索** | **`get_reference_detail`** | `asset_id`, `include_images?` | 单条参考的完整 `AestheticDNA`、真实 CSS Token、用户批注与内联截图 | 深度拆解单条高价值参考 |
+| **只读检索** | **`get_taste_feed`** | `status?`, `limit?`, `include_images?` | 同步的 Taste Feed 候选推荐列表与内联 WebP 预览图 | Codex 每日灵感日报 / 按需查看新发现 |
+| **闭环验收** | **`critique_output`** | `capsule_id`, `target_url`, `surface_type?`, `attempt?`, `include_images?` | 启动本机无头 Chrome（`1440×900`）做确定性 DOM + 像素审计，返回违例 CSS 选择器、评分、`nextAction` 及渲染图与标杆图并排对比 | 写完页面自动体检并触发最多 3 轮自修正返工 |
+| **记忆回流** | **`save_taste_reference`** | `title`, `url?`, `image_path?` / `image_base64?`, `likes?`, `dislikes?`, `capsule_name?` | 校验并安全写入 `inbox/`（及 `inbox/media/`），扩展下次同步自动压缩入库并补抓网站 CSS | 在 Codex 对话中随手发图或丢链接入库 |
+| **记忆回流** | **`record_taste_feedback`** | `url`, `title?`, `verdict`, `reason?` | 规范化 URL 后写入 `inbox/feedback-*.json`，扩展自动吸收进 `curatorFeedback` 避雷记忆 | 评价推荐内容，越推越准 |
+| **记忆回流** | **`remember_taste_rule`** | `rule_type`, `text`, `capsule_id?` / `capsule_name?`, `pinned?`, `evidence?` | 写入 `inbox/rule-*.json`；`recall_taste_for_task` 即刻生效，扩展同步时自动吸收为胶囊手写条款 | 把对话中的每一次审美纠偏沉淀为永久记忆 |
 
 #### F12. 本地可复现审美评测基准（TasteBench）
 为了用客观、无实验者偏差的方式持续验证 Taste Agent 的真实增益（而不是单次主观演示），仓库内置完全本地运行的评测 CLI（`scripts/benchmark/`）：
@@ -347,6 +353,26 @@
   - 同时满足 `score >= 85` 且胶囊明令禁止的关键红线（投影 / 渐变 / 宋体回退）`0` 违规，方判为 `passed: true`；
   - 在 Codex Skill（`~/.codex/skills/taste-agent/SKILL.md`）中定死自动返工协议：写完页面必须调 `critique_output(attempt=1)`，未通过时按具体违规选择器修改代码并复检，**最多自动返工 3 轮**；第 3 轮仍未通过则立即停手，将剩余违规项与截屏交由用户决策。
 
+#### F17. Codex 双向审美记忆工具集（Memory Tool Layer）
+将 Taste Agent 从“单向只读 MCP”补齐为面向通用 Agent（当前优先适配 Codex）的**完整双向审美记忆外挂**，依然保持 **100% Local-first**、**0 模型推理** 与严格沙箱隔离：
+- **安全写入边界（严格沙箱）**：
+  - `packages/mcp-server` 对 `capsules/`、`references/`、`index.json`、`feed.json`、`media/` 依然保持**严格只读**；
+  - 仅允许通过经过 Zod 校验的专用写入工具，向 `TASTE_AGENT_DIR/inbox/`（及 `inbox/media/`）写入新文件（自动生成安全单段文件名，绝不覆盖或修改既有目录，任何路径逃逸立即拒绝）。
+- **新增 4 个 MCP 记忆工具**：
+  1. **`recall_taste_for_task`（一键按任务召回记忆）**：
+     - 入参：`task: string`（一句话任务描述）、`target?: PromptTarget`（默认 `ui_code`）、`surface_type?: 'showcase' | 'editorial' | 'product_app' | 'marketing'`、`include_images?: boolean`（默认 `true`）、`max_references?: number`（默认 `3`）；
+     - 行为：零模型推理、纯确定性多维度打分（匹配胶囊名称/定位/原则/原型的关键词与语义词），自动选出最匹配的 1 个主胶囊（附候选胶囊得分榜），一次返回该胶囊的编译 Prompt + Top 标杆参考图 + 实测 CSS Token + 相关单条参考 + 已锁定 Anti-Patterns，省去 Codex 多步试探。
+  2. **`save_taste_reference`（存图 / 存网址进记忆）**：
+     - 入参：`title`、`url?`、`media_type?`、`image_path?`（本机图片路径）或 `image_base64?`、`likes?`、`dislikes?`、`capsule_name?`、`source_label?`（默认 `Codex`）；
+     - 行为：校验参数并将图片安全拷贝/落盘至 `inbox/media/`（单段安全文件名，限制大小 ≤ 10MB），生成标准 `kind: "asset"` JSON 写入 `inbox/`，由 Chrome 扩展下次同步自动压缩入库并按需补抓网站 CSS。
+  3. **`record_taste_feedback`（记录喜欢 / 跳过 / 避雷）**：
+     - 入参：`url`、`title?`、`verdict: 'saved' | 'skipped' | 'disliked'`、`reason?`、`source_label?`（默认 `Codex`）；
+     - 行为：自动规范化 `canonicalUrl`，写入 `inbox/feedback-*.json`，Chrome 扩展同步时自动吸收进 `curatorFeedback` 负样本/偏好表。
+  4. **`remember_taste_rule`（沉淀对话中的审美纠偏为永久规则）**：
+     - 入参：`rule_type: 'principle' | 'anti_pattern'`、`text: string`、`capsule_id?` / `capsule_name?`、`pinned?: boolean`（默认 `false`）、`evidence?: string`、`source_label?`（默认 `Codex`）；
+     - 行为：写入 `inbox/rule-*.json`；Chrome 扩展下次同步时自动匹配目标胶囊，去重后**直接写入对应胶囊宪法并标记为「手写（`origin: 'user'`）」**（可随时在胶囊页修改、锁定或删除），同时标记该胶囊已有未重编译变更提示用户更新 Prompt。
+- **Codex Skill 升级**：更新 `skills/codex-taste-agent/SKILL.md` 及本机 `~/.codex/skills/taste-agent/SKILL.md`，引导 Codex 遇到设计/开发任务时优先调用 `recall_taste_for_task`，遇到存图/反馈/审美纠偏时直接调用上述 MCP 工具，告别手拼 shell JSON。
+
 ---
 
 ### 5.6 召回策略与兜底机制（系统可靠性与控费保障）
@@ -411,7 +437,7 @@
 - 素材、截图、审美胶囊与个人 BYOK 设置保存在用户本机浏览器中，不同步到云端。好友试用的上游 Key 只配置在发起者的转发服务，试用码保存在各自浏览器的扩展数据中。
 - 个人 BYOK 的模型请求由浏览器直接发往所选服务商。试用请求由发起者管理的转发服务发往上游，服务本身不保存请求内容。
 - API Key 在本机以明文保存在浏览器的插件数据中，能访问这台电脑浏览器配置文件的人理论上可以读取，设置页会如实说明；
-- 本地 MCP Server 只读、不监听网络端口，只能读取用户授权的同步目录，并拒绝任何试图跳出该目录的请求；
+- 本地 MCP Server 不监听网络端口、不执行模型推理，只能访问用户授权的同步目录（其余子目录严格只读，仅允许经 Schema 校验的记忆回流工具向 `inbox/` 写入新文件），并拒绝任何试图跳出该目录的请求；
 - 网页与社媒文案属于第三方内容，送入模型时只作为数据处理，模型输出必须通过数据结构校验才会入库。
 
 ### 8.3 成本控制
@@ -438,9 +464,9 @@
 
 ---
 
-## 10. 开放问题与后续演进（V1.5 / V2）
+## 10. 开放问题与后续演进（V2）
 
-1. **V1.5 纯粹视觉收藏墙精修与手机照片无痛入库**：把日常收集与浏览体验打磨到接近 Cosmos / Savee / Are.na 的松弛度（键盘快捷流、无边框大图浏览、颜色/比例快速筛图），并补齐「本地收图文件夹 / AirDrop 与 iCloud 同步目录一键导入」，让手机上顺手拍下或截屏的视觉灵感零云端无缝落盘到本机作品库。
-2. **V1.5 审美验收闭环（Taste Critic）**：在 MCP 新增 `critique_output(image_path, capsule_id)`，让下游 Coding/生图 Agent 每次产出后主动截图自检，对照胶囊里的 Anti-Patterns 自动打回修正。
-3. **V1.5 传播增长抓手**：在工作台增加「一键生成《个人审美 DNA 报告》」长图导出，展示高频色板、代表网站/视频情绪拼贴与个人审美标签，适合在小红书、即刻、X 自发晒图获客。
-4. **V2 多端与商业化**：当验证付费意愿后，再按需补充可选云同步、跨设备收藏 Bot（移动端分享链接直达收件箱）、以及团队共享品牌审美胶囊功能。
+1. **浏览器端做减法与手机照片无痛入库**：顺应“浏览器轻采集 + 通用 Agent 干活”的生态分工，把浏览器扩展进一步打磨成接近 Cosmos / Savee 的极轻视觉收藏与校准面板，并补齐「本地收图文件夹 / AirDrop 与 iCloud 同步目录自动监听导入」，让手机上顺手拍下或截屏的视觉灵感零云端无缝落盘。
+2. **多 Agent 生态一键分发**：将 `packages/mcp-server` 与 Skill 打包为跨客户端一键安装方案（覆盖 Codex、Claude Code、Cursor、Windsurf 等），让个人审美记忆随插随用、不被单一模型或工具绑定。
+3. **传播增长抓手**：在工作台增加「一键生成《个人审美 DNA 报告》」长图导出，展示高频色板、代表网站/视频情绪拼贴与个人审美标签，适合在小红书、即刻、X 自发晒图获客。
+4. **跨设备与协作扩展**：在保持本地主权的前提下，按需探索可选的端到端加密云同步与团队共享品牌审美胶囊功能。

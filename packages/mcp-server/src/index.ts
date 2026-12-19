@@ -1,24 +1,36 @@
 #!/usr/bin/env node
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
+  ExternalFeedbackItemSchema,
+  ExternalInboxItemSchema,
+  ExternalRuleItemSchema,
+  SafeFilenameSchema,
   SyncedFeedFileSchema,
   SyncedReferenceSchema,
   SyncRecordIdSchema,
   PromptTargetSchema,
   SyncIndexSchema,
   TasteCapsuleSchema,
+  canonicalizeUrl,
   renderHandoffBundle,
   selectAnchorReferences,
+  type ExternalRuleItem,
+  type TasteCapsule,
 } from '@taste-agent/core';
 import { z } from 'zod';
 import { runDeterministicCritique } from './audit.js';
 
+type SyncedReference = z.infer<typeof SyncedReferenceSchema>;
+
 const BASE_DIR = path.resolve(process.env.TASTE_AGENT_DIR || path.join(os.homedir(), '.taste-agent'));
 const MAX_INLINE_IMAGE_BYTES = 2 * 1024 * 1024;
+const MAX_INBOX_IMAGE_BYTES = 10 * 1024 * 1024;
+const ALLOWED_IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
 
 type ContentBlock =
   | { type: 'text'; text: string }
@@ -102,9 +114,246 @@ async function readInlineImage(relativePath: string): Promise<{ type: 'image'; d
   }
 }
 
+/**
+ * Ensures `<BASE_DIR>/inbox` (and optional `media` subdir) exists and resolves strictly inside `BASE_DIR`.
+ */
+async function ensureSafeInboxDir(subdir?: 'media'): Promise<string> {
+  await fs.mkdir(BASE_DIR, { recursive: true });
+  const realRoot = await fs.realpath(BASE_DIR);
+  const target = subdir ? path.join(realRoot, 'inbox', subdir) : path.join(realRoot, 'inbox');
+  await fs.mkdir(target, { recursive: true });
+  const realTarget = await fs.realpath(target);
+  const rel = path.relative(realRoot, realTarget);
+  if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    throw new UnsafePathError('Inbox directory resolves outside TASTE_AGENT_DIR');
+  }
+  return realTarget;
+}
+
+function makeSafeFilename(prefix: string, hint: string | undefined, ext: string): string {
+  const cleanPrefix = prefix.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 20) || 'item';
+  const cleanHint = (hint ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32);
+  const stamp = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14);
+  const rand = crypto.randomBytes(3).toString('hex');
+  const cleanExt = ext.startsWith('.') ? ext.toLowerCase() : `.${ext.toLowerCase()}`;
+  const candidate = [cleanPrefix, stamp, cleanHint || undefined, rand].filter(Boolean).join('-') + cleanExt;
+  return SafeFilenameSchema.parse(candidate);
+}
+
+async function writeInboxJson(prefix: string, hint: string | undefined, payload: unknown): Promise<{ filename: string; fullPath: string }> {
+  const inboxDir = await ensureSafeInboxDir();
+  const filename = makeSafeFilename(prefix, hint, '.json');
+  const fullPath = path.join(inboxDir, filename);
+  if (!fullPath.startsWith(inboxDir + path.sep)) {
+    throw new UnsafePathError('Inbox file escapes inbox directory');
+  }
+  await fs.writeFile(fullPath, `${JSON.stringify(payload, null, 2)}\n`, { encoding: 'utf-8', flag: 'wx' });
+  return { filename, fullPath };
+}
+
+async function stageInboxImageFromPath(sourceImagePath: string, titleHint?: string): Promise<string> {
+  const resolved = path.resolve(sourceImagePath);
+  const stat = await fs.stat(resolved);
+  if (!stat.isFile()) throw new Error('image_path must point to a regular file');
+  if (stat.size === 0 || stat.size > MAX_INBOX_IMAGE_BYTES) {
+    throw new Error(`Image size must be between 1 byte and ${MAX_INBOX_IMAGE_BYTES / (1024 * 1024)}MB`);
+  }
+  const ext = path.extname(resolved).toLowerCase();
+  if (!ALLOWED_IMAGE_EXTS.has(ext)) {
+    throw new Error(`Unsupported image extension "${ext}". Allowed: .png, .jpg, .jpeg, .webp, .gif`);
+  }
+  const mediaDir = await ensureSafeInboxDir('media');
+  const filename = makeSafeFilename('img', titleHint, ext);
+  const destPath = path.join(mediaDir, filename);
+  if (!destPath.startsWith(mediaDir + path.sep)) {
+    throw new UnsafePathError('Media file escapes inbox/media directory');
+  }
+  await fs.copyFile(resolved, destPath);
+  return filename;
+}
+
+async function stageInboxImageFromBase64(
+  rawBase64: string,
+  mimeTypeHint?: string,
+  titleHint?: string
+): Promise<string> {
+  const dataUrlMatch = rawBase64.trim().match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/s);
+  const mime = (dataUrlMatch ? dataUrlMatch[1] : mimeTypeHint || 'image/png').toLowerCase();
+  const b64 = dataUrlMatch ? dataUrlMatch[2] : rawBase64.trim();
+  const ext =
+    mime === 'image/jpeg' || mime === 'image/jpg'
+      ? '.jpg'
+      : mime === 'image/webp'
+        ? '.webp'
+        : mime === 'image/gif'
+          ? '.gif'
+          : '.png';
+  const buf = Buffer.from(b64, 'base64');
+  if (buf.length === 0 || buf.length > MAX_INBOX_IMAGE_BYTES) {
+    throw new Error(`Decoded image size must be between 1 byte and ${MAX_INBOX_IMAGE_BYTES / (1024 * 1024)}MB`);
+  }
+  const mediaDir = await ensureSafeInboxDir('media');
+  const filename = makeSafeFilename('img', titleHint, ext);
+  const destPath = path.join(mediaDir, filename);
+  if (!destPath.startsWith(mediaDir + path.sep)) {
+    throw new UnsafePathError('Media file escapes inbox/media directory');
+  }
+  await fs.writeFile(destPath, buf, { flag: 'wx' });
+  return filename;
+}
+
+async function listAllCapsules(): Promise<TasteCapsule[]> {
+  try {
+    const index = await readJsonFile(path.join(BASE_DIR, 'index.json'), SyncIndexSchema).catch(() => undefined);
+    const ids =
+      index?.capsules.map((c) => c.id) ??
+      (await fs.readdir(await resolveExistingPath(path.join(BASE_DIR, 'capsules'))))
+        .filter((name) => name.endsWith('.json'))
+        .map((name) => name.slice(0, -5));
+    const capsules: TasteCapsule[] = [];
+    for (const id of ids) {
+      try {
+        capsules.push(await readJsonFile(resolveRecordPath('capsules', id), TasteCapsuleSchema));
+      } catch {
+        // Skip unreadable capsules gracefully.
+      }
+    }
+    return capsules;
+  } catch {
+    return [];
+  }
+}
+
+async function listPendingInboxRules(capsule?: TasteCapsule): Promise<ExternalRuleItem[]> {
+  try {
+    const inboxDir = await resolveExistingPath(path.join(BASE_DIR, 'inbox'));
+    const names = (await fs.readdir(inboxDir)).filter((n) => n.endsWith('.json'));
+    const rules: ExternalRuleItem[] = [];
+    for (const name of names) {
+      try {
+        const parsed = ExternalRuleItemSchema.safeParse(
+          JSON.parse(await fs.readFile(path.join(inboxDir, name), 'utf-8'))
+        );
+        if (!parsed.success) continue;
+        const rule = parsed.data;
+        if (!capsule) {
+          rules.push(rule);
+          continue;
+        }
+        const idMatch = rule.capsuleId && rule.capsuleId === capsule.id;
+        const nameMatch =
+          rule.capsuleName &&
+          (capsule.name.toLowerCase().includes(rule.capsuleName.trim().toLowerCase()) ||
+            rule.capsuleName.trim().toLowerCase().includes(capsule.name.toLowerCase()));
+        const globalRule = !rule.capsuleId && !rule.capsuleName;
+        if (idMatch || nameMatch || globalRule) rules.push(rule);
+      } catch {
+        // Ignore malformed or non-rule inbox entries.
+      }
+    }
+    return rules;
+  } catch {
+    return [];
+  }
+}
+
+const TASK_SYNONYM_GROUPS: string[][] = [
+  ['showcase', 'portfolio', 'studio', 'gallery', 'exhibition', '作品集', '展示', '画廊', '展厅', '作品先出场', '首屏'],
+  ['editorial', 'magazine', 'article', 'blog', 'reading', '编辑', '杂志', '专栏', '长文', '阅读', '排版'],
+  ['product_app', 'workbench', 'dashboard', 'tool', 'saas', 'app', 'admin', '工作台', '工具', '后台', '应用', '表单', '列表'],
+  ['dark', 'code', 'terminal', 'cyber', 'shader', 'ascii', 'motion', '暗黑', '代码', '终端', '实验', '动态'],
+  ['illustration', 'hand-drawn', 'storybook', 'playful', 'bright', '手绘', '绘本', '插画', '明快', '可爱', '卡通'],
+  ['minimal', 'clean', 'whitespace', 'flat', '极简', '留白', '扁平', '克制', '白底'],
+];
+
+function extractSearchTokens(text: string): string[] {
+  const lower = text.toLowerCase();
+  const tokens = new Set<string>();
+  for (const m of lower.matchAll(/[a-z0-9_-]{2,}/g)) {
+    tokens.add(m[0]);
+  }
+  for (const m of lower.matchAll(/[\u4e00-\u9fff]{2,}/g)) {
+    const chunk = m[0];
+    tokens.add(chunk);
+    for (let i = 0; i < chunk.length - 1; i++) {
+      tokens.add(chunk.slice(i, i + 2));
+    }
+  }
+  // Expand with bilingual synonyms for better cross-language capsule matching
+  for (const group of TASK_SYNONYM_GROUPS) {
+    if (group.some((term) => lower.includes(term))) {
+      for (const term of group) tokens.add(term);
+    }
+  }
+  return [...tokens];
+}
+
+function scoreCapsuleForTask(
+  capsule: TasteCapsule,
+  memberRefs: SyncedReference[],
+  tokens: string[],
+  target: string,
+  surfaceType?: string
+): { score: number; matchedTerms: string[] } {
+  const titleText = `${capsule.name} ${capsule.description ?? ''} ${capsule.constitution.positioning}`.toLowerCase();
+  const bodyText = [
+    ...capsule.constitution.principles.map((p) => p.text),
+    ...capsule.constitution.antiPatterns.map((a) => a.text),
+    ...memberRefs.flatMap((r) => [
+      r.title,
+      r.dna?.surfaceArchetype ?? '',
+      r.dna?.aestheticAnchor ?? '',
+      r.dna?.summary ?? '',
+      ...(r.dna?.tags ?? []),
+    ]),
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  let score = 0;
+  const matchedTerms: string[] = [];
+
+  for (const tok of tokens) {
+    if (titleText.includes(tok)) {
+      score += 4;
+      if (matchedTerms.length < 8) matchedTerms.push(tok);
+    } else if (bodyText.includes(tok)) {
+      score += 1.5;
+      if (matchedTerms.length < 8) matchedTerms.push(tok);
+    }
+  }
+
+  if (surfaceType) {
+    const hasArchetype = memberRefs.some((r) => r.dna?.surfaceArchetype === surfaceType);
+    if (hasArchetype) score += 6;
+  }
+
+  if (target === 'ui_code' && (capsule.primaryMedia === 'website' || capsule.primaryMedia === 'mixed')) {
+    score += 3;
+  } else if (target === 'video_gen' && (capsule.primaryMedia === 'video' || capsule.primaryMedia === 'mixed')) {
+    score += 3;
+  } else if (target === 'image_gen' && capsule.primaryMedia === 'mixed') {
+    score += 3;
+  }
+
+  // Prefer capsules that already have compiled prompts for the requested target
+  if (capsule.compiledPrompts?.[target as keyof typeof capsule.compiledPrompts]?.content) {
+    score += 2;
+  }
+
+  // Slight boost for richer capsules
+  score += Math.min(capsule.assetIds.length, 10) * 0.2;
+
+  return { score: Math.round(score * 10) / 10, matchedTerms };
+}
+
 const server = new McpServer({
   name: 'taste-agent',
-  version: '0.2.0',
+  version: '0.3.0',
 });
 
 server.tool(
@@ -475,6 +724,329 @@ server.tool(
       return errorResult(
         error instanceof Error ? error.message : 'critique_output failed. Ensure Chrome is installed and target_url is local.'
       );
+    }
+  }
+);
+
+server.tool(
+  'recall_taste_for_task',
+  'One-shot aesthetic memory recall for a design/coding/generation task: automatically picks the best matching Taste Capsule, returns its compiled prompt, locked Anti-Patterns, any recent conversational rules waiting in inbox, top matching references, and inline WebP anchor screenshots.',
+  {
+    task: z.string().min(2).max(600).describe('Short description of the page, product, or visual you are about to create'),
+    target: PromptTargetSchema.default('ui_code').describe('Downstream target: ui_code | video_gen | image_gen | general'),
+    surface_type: z
+      .enum(['showcase', 'editorial', 'product_app', 'marketing', 'graphic'])
+      .optional()
+      .describe('Optional surface archetype hint to bias capsule selection'),
+    include_images: z.boolean().default(true).describe('Include inline WebP anchor screenshots for visual grounding'),
+    max_references: z.number().int().min(0).max(5).default(3).describe('Max anchor screenshots to attach (0–5)'),
+  },
+  async ({ task, target, surface_type, include_images, max_references }) => {
+    const capsules = await listAllCapsules();
+    if (capsules.length === 0) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `No synced Taste Capsules found in ${BASE_DIR}. Open Taste Agent workbench and click "Sync to Local MCP" first.`,
+          },
+        ],
+      };
+    }
+
+    const allRefs = await listReferenceFiles();
+    const tokens = extractSearchTokens(task);
+
+    const ranked = capsules
+      .map((capsule) => {
+        const members = allRefs.filter(
+          (r) => capsule.assetIds.includes(r.id) || r.capsuleIds.includes(capsule.id)
+        );
+        const { score, matchedTerms } = scoreCapsuleForTask(capsule, members, tokens, target, surface_type);
+        return { capsule, members, score, matchedTerms };
+      })
+      .sort(
+        (a, b) =>
+          b.score - a.score ||
+          b.capsule.assetIds.length - a.capsule.assetIds.length ||
+          b.capsule.updatedAt.localeCompare(a.capsule.updatedAt)
+      );
+
+    const top = ranked[0]!;
+    const anchors = selectAnchorReferences(top.members, max_references);
+    const mediaPathMap = new Map<string, string[]>();
+    for (const ref of anchors) {
+      mediaPathMap.set(ref.id, await localMediaPaths(ref.mediaPaths));
+    }
+
+    const handoff = renderHandoffBundle(top.capsule, target, anchors, {
+      maxReferences: max_references,
+      mediaPathOf: (ref) => mediaPathMap.get(ref.id) ?? [],
+    });
+
+    const pendingRules = await listPendingInboxRules(top.capsule);
+    const lockedAntiPatterns = top.capsule.constitution.antiPatterns
+      .filter((a) => a.pinned)
+      .map((a) => a.text);
+
+    const summary = {
+      selectedCapsule: {
+        id: top.capsule.id,
+        name: top.capsule.name,
+        primaryMedia: top.capsule.primaryMedia,
+        score: top.score,
+        matchedTerms: top.matchedTerms,
+        assetCount: top.members.length,
+      },
+      alternatives: ranked.slice(1, 4).map((r) => ({
+        id: r.capsule.id,
+        name: r.capsule.name,
+        score: r.score,
+        assetCount: r.members.length,
+      })),
+      lockedAntiPatterns,
+      recentConversationalRules: pendingRules.map((r) => ({
+        ruleType: r.ruleType,
+        text: r.text,
+        pinned: r.pinned,
+        sourceLabel: r.sourceLabel,
+      })),
+      nextStepReminder:
+        target === 'ui_code'
+          ? `After building the UI, run critique_output(capsule_id="${top.capsule.id}", target_url=..., surface_type="${surface_type ?? 'showcase'}", attempt=1) to verify compliance.`
+          : undefined,
+    };
+
+    const content: ContentBlock[] = [
+      { type: 'text', text: JSON.stringify(summary, null, 2) },
+      { type: 'text', text: handoff },
+    ];
+
+    if (include_images) {
+      for (const [idx, ref] of anchors.entries()) {
+        const primaryPath = ref.mediaPaths[0];
+        if (!primaryPath) continue;
+        const img = await readInlineImage(primaryPath);
+        if (!img) continue;
+        content.push({
+          type: 'text',
+          text: `[Reference Anchor ${idx + 1}: ${ref.title}${ref.dna?.aestheticAnchor ? ` — ${ref.dna.aestheticAnchor}` : ''}]`,
+        });
+        content.push(img);
+      }
+    }
+
+    return { content };
+  }
+);
+
+server.tool(
+  'save_taste_reference',
+  'Save a design reference (website URL, local image file, or base64 screenshot) with likes/dislikes notes into TASTE_AGENT_DIR/inbox/ so Taste Agent workbench absorbs it automatically on next sync.',
+  {
+    title: z.string().min(1).max(200).describe('Concise descriptive title for the reference'),
+    url: z.string().url().optional().describe('Optional source website URL (if provided without image, Taste Agent will capture full viewport & CSS tokens)'),
+    media_type: z.enum(['website', 'image']).optional().describe('Explicit media type (defaults to website when url is provided without image, otherwise image)'),
+    image_path: z.string().optional().describe('Optional local path to an image/screenshot (.png/.jpg/.webp/.gif, <= 10MB) to copy into inbox/media/'),
+    image_base64: z.string().optional().describe('Optional base64 or data URL image payload (<= 10MB)'),
+    image_mime_type: z.string().optional().describe('Optional MIME type when using raw image_base64 (default image/png)'),
+    likes: z.string().max(600).optional().describe('What the user liked or wants to remember'),
+    dislikes: z.string().max(600).optional().describe('Optional anti-pattern or dislike note'),
+    capsule_id: z.string().max(128).optional().describe('Optional target Taste Capsule ID'),
+    capsule_name: z.string().max(120).optional().describe('Optional target Taste Capsule name'),
+    source_label: z.string().max(80).default('Codex').describe('Origin label (default: Codex)'),
+  },
+  async ({
+    title,
+    url,
+    media_type,
+    image_path,
+    image_base64,
+    image_mime_type,
+    likes,
+    dislikes,
+    capsule_id,
+    capsule_name,
+    source_label,
+  }) => {
+    try {
+      if (!url && !image_path && !image_base64) {
+        return errorResult('Provide at least one of url, image_path, or image_base64.');
+      }
+
+      let imageFile: string | undefined;
+      if (image_path) {
+        imageFile = await stageInboxImageFromPath(image_path, title);
+      } else if (image_base64) {
+        imageFile = await stageInboxImageFromBase64(image_base64, image_mime_type, title);
+      }
+
+      const resolvedMediaType = media_type ?? (url && !imageFile ? 'website' : 'image');
+
+      const payload = ExternalInboxItemSchema.parse({
+        kind: 'asset',
+        title: title.trim(),
+        url,
+        mediaType: resolvedMediaType,
+        imageFile,
+        likes: likes?.trim() || undefined,
+        dislikes: dislikes?.trim() || undefined,
+        capsuleId: capsule_id?.trim() || undefined,
+        capsuleName: capsule_name?.trim() || undefined,
+        sourceLabel: source_label.trim() || 'Codex',
+        createdAt: new Date().toISOString(),
+      });
+
+      const written = await writeInboxJson('asset', title, payload);
+      return {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify(
+              {
+                ok: true,
+                queuedFile: written.filename,
+                imageFile: payload.imageFile,
+                mediaType: payload.mediaType,
+                capsuleName: payload.capsuleName,
+                message: 'Queued into inbox/. Taste Agent workbench will absorb it automatically on next sync.',
+              },
+              null,
+              2
+            ),
+          },
+        ],
+      };
+    } catch (error) {
+      return errorResult(error instanceof Error ? error.message : 'Failed to save taste reference into inbox/.');
+    }
+  }
+);
+
+server.tool(
+  'record_taste_feedback',
+  'Record a like (saved), skip, or dislike (anti-pattern) verdict on a URL into TASTE_AGENT_DIR/inbox/ so Taste Feed learns what to boost or avoid.',
+  {
+    url: z.string().min(1).describe('URL of the reference being rated'),
+    title: z.string().min(1).max(200).optional().describe('Optional title of the reference'),
+    verdict: z.enum(['saved', 'skipped', 'disliked']).describe('User verdict'),
+    reason: z.string().max(240).optional().describe('Concrete reason (especially useful for disliked items)'),
+    capsule_id: z.string().max(128).optional().describe('Optional related capsule ID'),
+    tags: z.array(z.string()).max(10).default([]).describe('Optional style tags'),
+    source_label: z.string().max(80).default('Codex').describe('Origin label (default: Codex)'),
+  },
+  async ({ url, title, verdict, reason, capsule_id, tags, source_label }) => {
+    try {
+      const canonical = canonicalizeUrl(url.trim()) ?? url.trim();
+      const payload = ExternalFeedbackItemSchema.parse({
+        kind: 'feedback',
+        canonicalUrl: canonical,
+        title: (title?.trim() || canonical).slice(0, 200),
+        verdict,
+        reason: reason?.trim() || undefined,
+        capsuleId: capsule_id?.trim() || undefined,
+        tags,
+        sourceLabel: source_label.trim() || 'Codex',
+        createdAt: new Date().toISOString(),
+      });
+
+      const written = await writeInboxJson('feedback', title || verdict, payload);
+      return {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify(
+              {
+                ok: true,
+                queuedFile: written.filename,
+                canonicalUrl: payload.canonicalUrl,
+                verdict: payload.verdict,
+                reason: payload.reason,
+                message: 'Feedback queued into inbox/. Taste Agent workbench will apply it to curatorFeedback on next sync.',
+              },
+              null,
+              2
+            ),
+          },
+        ],
+      };
+    } catch (error) {
+      return errorResult(error instanceof Error ? error.message : 'Failed to record taste feedback.');
+    }
+  }
+);
+
+server.tool(
+  'remember_taste_rule',
+  'Persist a conversational aesthetic preference (principle) or hard ban (anti_pattern) into TASTE_AGENT_DIR/inbox/ so it is immediately recalled by recall_taste_for_task and automatically absorbed as a user-authored rule into the target Taste Capsule on next workbench sync.',
+  {
+    rule_type: z.enum(['principle', 'anti_pattern']).describe('principle = positive rule to follow; anti_pattern = hard ban to avoid'),
+    text: z.string().trim().min(2).max(400).describe('Concrete, verifiable aesthetic rule (avoid vague adjectives)'),
+    capsule_id: z.string().max(128).optional().describe('Optional target Taste Capsule ID'),
+    capsule_name: z.string().max(120).optional().describe('Optional target Taste Capsule name (matched against synced capsules)'),
+    pinned: z.boolean().default(false).describe('Lock this rule so future recompilations never overwrite it'),
+    evidence: z.string().max(300).optional().describe('Optional context/reason why the user asked to remember this rule'),
+    source_label: z.string().max(80).default('Codex').describe('Origin label (default: Codex)'),
+  },
+  async ({ rule_type, text, capsule_id, capsule_name, pinned, evidence, source_label }) => {
+    try {
+      let resolvedCapsuleId = capsule_id?.trim() || undefined;
+      let resolvedCapsuleName = capsule_name?.trim() || undefined;
+
+      // Best-effort match against synced capsules so we resolve the exact ID immediately
+      const capsules = await listAllCapsules();
+      if (resolvedCapsuleId) {
+        const found = capsules.find((c) => c.id === resolvedCapsuleId);
+        if (found) resolvedCapsuleName = found.name;
+      } else if (resolvedCapsuleName) {
+        const needle = resolvedCapsuleName.toLowerCase();
+        const found =
+          capsules.find((c) => c.name.toLowerCase() === needle) ??
+          capsules.find((c) => c.name.toLowerCase().includes(needle) || needle.includes(c.name.toLowerCase()));
+        if (found) {
+          resolvedCapsuleId = found.id;
+          resolvedCapsuleName = found.name;
+        }
+      }
+
+      const payload = ExternalRuleItemSchema.parse({
+        kind: 'rule',
+        ruleType: rule_type,
+        text: text.trim(),
+        capsuleId: resolvedCapsuleId,
+        capsuleName: resolvedCapsuleName,
+        pinned,
+        evidence: evidence?.trim() || undefined,
+        sourceLabel: source_label.trim() || 'Codex',
+        createdAt: new Date().toISOString(),
+      });
+
+      const written = await writeInboxJson('rule', rule_type, payload);
+      return {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify(
+              {
+                ok: true,
+                queuedFile: written.filename,
+                ruleType: payload.ruleType,
+                text: payload.text,
+                pinned: payload.pinned,
+                targetCapsule: resolvedCapsuleName
+                  ? { id: resolvedCapsuleId, name: resolvedCapsuleName }
+                  : 'global / first matching capsule on sync',
+                message:
+                  'Rule saved into inbox/. recall_taste_for_task will recall it immediately, and Taste Agent workbench will absorb it into the capsule constitution as a user-authored rule on next sync.',
+              },
+              null,
+              2
+            ),
+          },
+        ],
+      };
+    } catch (error) {
+      return errorResult(error instanceof Error ? error.message : 'Failed to remember taste rule.');
     }
   }
 );

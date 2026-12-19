@@ -438,6 +438,22 @@ export const ExternalFeedbackItemSchema = z.object({
   createdAt: z.string().optional(),
 });
 
+/**
+ * Aesthetic rule (principle or anti-pattern) dropped by Codex into `<TASTE_AGENT_DIR>/inbox/rule-*.json`
+ * so conversational design corrections persist directly into the target capsule constitution.
+ */
+export const ExternalRuleItemSchema = z.object({
+  kind: z.literal('rule'),
+  ruleType: z.enum(['principle', 'anti_pattern']),
+  text: z.string().trim().min(2).max(400),
+  capsuleId: z.string().min(1).max(128).optional(),
+  capsuleName: z.string().max(120).optional(),
+  pinned: z.boolean().default(false),
+  evidence: z.string().max(300).optional(),
+  sourceLabel: z.string().max(80).default('Codex'),
+  createdAt: z.string().optional(),
+});
+
 export type CuratorSourceKind = z.infer<typeof CuratorSourceKindSchema>;
 export type CuratorSource = z.infer<typeof CuratorSourceSchema>;
 export type CuratorCandidateStatus = z.infer<typeof CuratorCandidateStatusSchema>;
@@ -453,6 +469,7 @@ export type SyncedFeedCandidate = z.infer<typeof SyncedFeedCandidateSchema>;
 export type SyncedFeedFile = z.infer<typeof SyncedFeedFileSchema>;
 export type ExternalInboxItem = z.infer<typeof ExternalInboxItemSchema>;
 export type ExternalFeedbackItem = z.infer<typeof ExternalFeedbackItemSchema>;
+export type ExternalRuleItem = z.infer<typeof ExternalRuleItemSchema>;
 
 export type SourcePlatform = z.infer<typeof SourcePlatformSchema>;
 export type SourceEntry = z.infer<typeof SourceEntrySchema>;
